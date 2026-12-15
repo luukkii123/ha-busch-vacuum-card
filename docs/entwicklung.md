@@ -887,6 +887,8 @@ python3 "$HACS/scripts/vacuum-inventar-pruefen.py" --lauf "$HACS/artifacts/e2e/<
 
 ## Geprüft
 
+**15.12.2026 · 0.5.7, Sicherungsliste nach dem Sichern (#1001, Tag `v0.5.7`)** — Nach „Jetzt sichern“ zeigt die Liste bis zur neuen Liste der Integration (höchstens 60 s) „Liste wird aktualisiert …“ (busy, `aria-busy`) statt kommentarlos das alte Datum. Node-Test (Hinweis bis zur neuen Liste, weg nach 60 s), render.py `sicherung-aktualisiert` hell/dunkel. Workflows: release.yml = hacs-Vorlage, Pins checkout 7.0.1, setup-node 7.1.0, action-gh-release 3.0.4. Abschlusslauf `karten-20261215-135210-0fd8d8` 14/14 grün (Node 867, 637 Bilder), Beleg gleich. Kein Live-Schaltversuch.
+
 **15.12.2026 · 0.5.6, Abdocken wartet 10 s (#1001, Tag `v0.5.6`)** — Nutzerentscheid: der erste Fahrschritt einer Bewegung an der Station wartet `undockMs` 10 s im Zustand `undocking` („Wird ausgeführt“), alle weiteren Schritte behalten 2 s. Node-Tests: Sender (10 s, danach 2 s; eigene Zeitüberschreitung) und Ansicht. Abschlusslauf `karten-20261215-132746-c846dd` 14/14 grün (Node 866, 635 Bilder), Beleg gleich. Kein Live-Schaltversuch; das Abdocken selbst ist am Gerät nicht erneut geprüft.
 
 **27.11.2026 · 0.5.5, Live-Probe #1001 und Korrektur #1366 (Tag `v0.5.5`)** — Playwright steuert die echte Karte in der Testansicht `vacuum-m37` (Nutzer-OK, auch ohne Zuschauer); Browser-Sperre lässt nur `dreame_vacuum`/`vacuum` für `vacuum.x40_ultra` durch, protokolliert jeden Aufruf mit Zeitstempel; Fahrweg aus `camera.*_map` → `vacuum_position`.
