@@ -17,13 +17,13 @@ function steuerbar(haus) {
 }
 const schritte = (haus) => haus.rufe.filter((r) => r.service === DIENST).map((r) => [r.data.velocity, r.data.rotation]);
 
-function sender(name = 'voll') {
+function sender(name = 'voll', angedockt = () => false) {
   const u = neueUmgebung(), haus = hausAus(name);
   const offen = steuerbar(haus);
   const karte = neueKarte(u, haus);
   const I = u.registry.get('busch-vacuum-card').__internals;
   const zustaende = [];
-  const s = new I.RemoteSender(() => haus.hass(), 'vacuum.robo', (z) => zustaende.push(z));
+  const s = new I.RemoteSender(() => haus.hass(), 'vacuum.robo', (z) => zustaende.push(z), angedockt);
   /** Antwortet auf den ältesten offenen Aufruf und arbeitet die Mikrotasks ab. */
   const antworte = async (fehler) => { const a = offen.shift(); if (fehler) a.fehler(fehler); else a.ok(); await mikro(); };
   return { u, haus, karte, I, s, offen, antworte, zustaende };
@@ -160,6 +160,36 @@ test('RemoteSender: 2 s ohne Antwort → Zeitüberschreitung, Stopp-Versuch, Feh
   assert.deepEqual(schritte(haus), [[60, 0], [0, 0]], 'Stopp-Versuch trotz hängender Antwort');
   s.set({ v: 60, r: 0 });
   assert.equal(haus.rufe.length, 2);
+});
+
+// #1001 (live X40 27.11.): the first step that leaves the dock answered after > 2 s and the card stopped.
+test('#1001 RemoteSender: erster Schritt an der Station wartet 10 s im Zustand undocking, danach wieder 2 s', async () => {
+  const { u, haus, s, antworte, zustaende } = sender('voll', () => true);
+  s.set({ v: 60, r: 0 });
+  assert.equal(s.state, 'undocking');
+  u.uhr.vor(2000);
+  assert.equal(s.state, 'undocking', 'keine Zeitüberschreitung nach 2 s beim Abdocken');
+  assert.deepEqual(schritte(haus), [[60, 0]], 'kein Stopp-Versuch während des Abdockens');
+  u.uhr.vor(5000);
+  await antworte();
+  assert.equal(s.state, 'moving');
+  assert.deepEqual(zustaende.slice(0, 3), ['moving', 'undocking', 'moving'], 'set meldet moving, der Abdockschritt undocking, die Antwort wieder moving');
+  u.uhr.vor(200);
+  assert.deepEqual(schritte(haus), [[60, 0], [60, 0]]);
+  u.uhr.vor(2000);
+  assert.equal(s.state, 'error', 'ab dem zweiten Schritt gilt wieder die 2-s-Frist');
+  assert.equal(s.error, 'timeout');
+});
+
+test('#1001 RemoteSender: an der Station 10 s ohne Antwort → eigene Zeitüberschreitung und Stopp-Versuch', async () => {
+  const { u, haus, s } = sender('voll', () => true);
+  s.set({ v: 60, r: 0 });
+  u.uhr.vor(9999);
+  assert.equal(s.state, 'undocking');
+  u.uhr.vor(1);
+  assert.equal(s.state, 'error');
+  assert.equal(s.error, 'timeoutUndock');
+  assert.deepEqual(schritte(haus), [[60, 0], [0, 0]]);
 });
 
 test('RemoteSender: neue Bewegung nach Stopp setzt die Wiederholung aus', async () => {
@@ -344,13 +374,27 @@ test('Auto-Stopp: Dienstfehler → Stopp-Versuch, R12-Text, Freigabe zurückgeno
 });
 
 test('Auto-Stopp: Zeitüberschreitung → Stopp-Versuch, Text, Freigabe zurückgenommen', async () => {
-  const k = ansicht();
+  const k = ansicht('voll', () => ({ state: 'idle', attributes: { docked: false } }));
   k.starten();
   k.ctl().input('probe', { v: 1, t: 0 });
   k.u.uhr.vor(2000);
   letzterIstStopp(k.haus);
   assert.equal(k.zustand(), 'unarmed');
   assert.match($d(k.u, '.remote-note').textContent, /2 s/);
+});
+
+test('#1001 Abdocken: „Wird ausgeführt“ bis zur Antwort, Zeitüberschreitung erst nach 10 s mit eigenem Text', async () => {
+  const k = ansicht();
+  k.starten();
+  k.ctl().input('probe', { v: 1, t: 0 });
+  assert.equal(k.zustand(), 'undocking');
+  assert.match($d(k.u, '.remote-status').textContent, /^Wird ausgeführt/);
+  k.u.uhr.vor(2000);
+  assert.equal(k.zustand(), 'undocking', 'nach 2 s weiter freigegeben');
+  k.u.uhr.vor(8000);
+  letzterIstStopp(k.haus);
+  assert.equal(k.zustand(), 'unarmed');
+  assert.match($d(k.u, '.remote-note').textContent, /10 s beim Verlassen der Station/);
 });
 
 test('Auto-Stopp: Zustand error → Stopp, gesperrt mit Grund', async () => {

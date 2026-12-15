@@ -354,31 +354,31 @@ const BuschUI = (() => {
  * A marker is the line // SECTION: <name>; tests/gliederung.test.js checks both lists.
  *
  *   Localisation ........................... 408
- *   Configuration .......................... 1910
- *   Device model ........................... 2209
- *   Settings table ......................... 2378
- *   Map data and geometry .................. 2967
- *   Status and control ..................... 3134
- *   Task type, messages, progress .......... 3275
- *   Tasks .................................. 3306
- *   Map view ............................... 3594
- *   class MapView .......................... 3976
- *   Settings views ......................... 5815
- *   Cleaning settings ...................... 6817
- *   Station ................................ 7572
- *   Shortcuts .............................. 7825
- *   History ................................ 8084
- *   Styles ................................. 8946
- *   class BuschVacuumDialog ................ 11784
- *   class BuschVacuumCard .................. 12144
- *   Card editor ............................ 14194
- *   Map editor ............................. 14330
- *   class MapEditSession ................... 14936
- *   class MapEditor ........................ 15984
- *   Remote control ......................... 17933
- *   Map backup ............................. 18490
- *   class ImageZoom ........................ 18776
- *   Registration ........................... 19579
+ *   Configuration .......................... 1914
+ *   Device model ........................... 2213
+ *   Settings table ......................... 2382
+ *   Map data and geometry .................. 2971
+ *   Status and control ..................... 3138
+ *   Task type, messages, progress .......... 3279
+ *   Tasks .................................. 3310
+ *   Map view ............................... 3598
+ *   class MapView .......................... 3980
+ *   Settings views ......................... 5819
+ *   Cleaning settings ...................... 6821
+ *   Station ................................ 7576
+ *   Shortcuts .............................. 7829
+ *   History ................................ 8088
+ *   Styles ................................. 8950
+ *   class BuschVacuumDialog ................ 11788
+ *   class BuschVacuumCard .................. 12148
+ *   Card editor ............................ 14198
+ *   Map editor ............................. 14334
+ *   class MapEditSession ................... 14940
+ *   class MapEditor ........................ 15988
+ *   Remote control ......................... 17937
+ *   Map backup ............................. 18508
+ *   class ImageZoom ........................ 18794
+ *   Registration ........................... 19597
  */
 
 /*
@@ -393,7 +393,7 @@ const BuschUI = (() => {
  * repositories ship a single file, no sub folders).
  */
 
-const CARD_VERSION = '0.5.5';
+const CARD_VERSION = '0.5.6';
 /** #1011: default entity of getStubConfig per entity registry, see there. */
 const STUB_PICKS = new WeakMap();
 
@@ -677,6 +677,7 @@ const TEXTE_BUSCH_VACUUM_CARD = {
             remoteStatus_unarmed: 'Nicht freigegeben — erst „Steuerung starten“, dann bewegen Regler und Tasten den Roboter.',
             remoteStatus_ready: 'Bereit — Regler halten oder Taste drücken.',
             remoteStatus_moving: 'Fährt — Loslassen hält an.',
+            remoteStatus_undocking: 'Wird ausgeführt — der Roboter verlässt die Station …',
             remoteStatus_stopping: 'Hält an …',
             remoteStatus_stopped: 'Gestoppt.',
             remoteStatus_blocked: 'Gesperrt.',
@@ -687,6 +688,7 @@ const TEXTE_BUSCH_VACUUM_CARD = {
             remoteGesperrt_connection: 'Gesperrt: keine Verbindung zu Home Assistant.',
             remoteFehler: 'Gestoppt nach einem Fehler: {grund}. Zum Weiterfahren Steuerung neu starten.',
             remoteZeit: 'keine Antwort innerhalb von 2 s',
+            remoteZeitAbdocken: 'keine Antwort innerhalb von 10 s beim Verlassen der Station',
             remoteLangsam: 'Verbindung langsam — Bewegung kommt verzögert an.',
             remoteVerbindung: 'Verbindung zu Home Assistant verloren — der Stopp kam vielleicht nicht an. Roboter mit der Taste am Gerät oder in der Dreame-App anhalten; danach Steuerung neu starten.',
             entryMaps: 'Kartenverwaltung',
@@ -1402,6 +1404,7 @@ const TEXTE_BUSCH_VACUUM_CARD = {
             remoteStatus_unarmed: 'Not armed — tap “Start control” first, then sticks and keys move the robot.',
             remoteStatus_ready: 'Ready — hold a stick or press a key.',
             remoteStatus_moving: 'Moving — let go to stop.',
+            remoteStatus_undocking: 'Running — the robot is leaving the dock …',
             remoteStatus_stopping: 'Stopping …',
             remoteStatus_stopped: 'Stopped.',
             remoteStatus_blocked: 'Locked.',
@@ -1412,6 +1415,7 @@ const TEXTE_BUSCH_VACUUM_CARD = {
             remoteGesperrt_connection: 'Locked: no connection to Home Assistant.',
             remoteFehler: 'Stopped after an error: {grund}. Start control again to go on.',
             remoteZeit: 'no answer within 2 s',
+            remoteZeitAbdocken: 'no answer within 10 s while leaving the dock',
             remoteLangsam: 'Slow connection — movement arrives late.',
             remoteVerbindung: 'Connection to Home Assistant lost — the stop may not have arrived. Stop the robot with its button or in the Dreame app; then start control again.',
             entryMaps: 'Map management',
@@ -11521,7 +11525,7 @@ const DIALOG_STYLES = BuschUI.cardStyles + MAP_STYLES + `
 .remote-info > p { margin: 0 0 var(--ha-space-1, 4px); overflow-wrap: anywhere; }
 .remote-state { font-weight: 600; }
 .remote-status { color: var(--secondary-text-color, #727272); }
-.remote[data-state=moving] .remote-status { color: var(--primary-text-color, #212121); }
+.remote[data-state=moving] .remote-status, .remote[data-state=undocking] .remote-status { color: var(--primary-text-color, #212121); }
 .remote-map-wrap { text-align: center; min-width: 0; }
 .remote-map {
     position: relative;
@@ -17939,7 +17943,7 @@ Object.assign(EDIT_LINES, {
  * backward −300 and rotation ±128; backward stays at −100 (no collision
  * guard reversing) until the first live run calibrates (spec open question 1).
  */
-const REMOTE = { forward: 100, backward: -100, rotation: 128, deadzone: 0.15, stepMs: 200, stopRepeatMs: 300, timeoutMs: 2000, slowMs: 600 };
+const REMOTE = { forward: 100, backward: -100, rotation: 128, deadzone: 0.15, stepMs: 200, stopRepeatMs: 300, timeoutMs: 2000, undockMs: 10000, slowMs: 600 };
 
 /** M39: how many recent answers a running median covers (map data, remote RTT). */
 const MEDIAN_SAMPLES = 5;
@@ -17966,13 +17970,16 @@ function remoteValue(axis, raw, mods = {}) {
  * at a time, the next after its answer and ≥ stepMs after the previous, always
  * the newest value. Stop goes next without spacing and once more after
  * stopRepeatMs. An error or no answer within timeoutMs ends moving (state
- * `error`) and tries to stop. `state`: idle, moving, stopping, stopped, error.
+ * `error`) and tries to stop. The first step of a movement that starts at the
+ * dock waits undockMs (the robot leaves the station first, live > 2 s, #1001)
+ * in state `undocking`. `state`: idle, moving, undocking, stopping, stopped, error.
  */
 class RemoteSender {
-    constructor(hass, entityId, onChange) {
+    constructor(hass, entityId, onChange, docked) {
         this._hass = hass;
         this._entity = entityId;
         this._onChange = onChange || (() => {});
+        this._docked = docked || (() => false);
         this.state = 'idle';
         this.error = null;
         this._want = null; // { v, r } held now
@@ -18034,16 +18041,21 @@ class RemoteSender {
 
     _send(v, r, stop) {
         const seq = ++this._seq, at = Date.now();
+        const undock = !stop && !this._dirty && this._docked();
         this._last = at;
         if (stop) {
             this._stop = false;
             this._round += 1;
             if (this.state !== 'error') this._to('stopping');
-        } else this._dirty = true;
+        } else {
+            this._dirty = true;
+            if (undock) this._to('undocking');
+        }
         const done = (error) => {
             if (!this._busy || this._busy.seq !== seq) return;
             clearTimeout(this._busy.timer);
             this._busy = null;
+            if (!error && this.state === 'undocking') this._to('moving');
             if (!error) this._measure(Date.now() - at);
             if (error) {
                 this.error = error;
@@ -18065,7 +18077,7 @@ class RemoteSender {
             this._pump();
         };
         // No answer in time counts as lost: the stop attempt then goes out although the call still hangs.
-        this._busy = { seq, timer: setTimeout(() => done('timeout'), REMOTE.timeoutMs) };
+        this._busy = { seq, timer: setTimeout(() => done(undock ? 'timeoutUndock' : 'timeout'), undock ? REMOTE.undockMs : REMOTE.timeoutMs) };
         let call;
         try {
             call = Promise.resolve(callDevice(this._hass(), 'dreame_vacuum', 'vacuum_remote_control_move_step', { entity_id: this._entity, velocity: v, rotation: r }, { stopAttempt: stop && v === 0 && r === 0 }));
@@ -18083,6 +18095,11 @@ class RemoteSender {
         this.rtt = median(this._rtts);
         if (this.rtt !== before) this._onChange(this.state);
     }
+}
+
+/** Docked per the integration's `docked` attribute, else per the vacuum state. */
+function remoteDocked(model) {
+    return model.attr('docked') !== undefined ? model.attr('docked') === true : (model.state && model.state.state) === 'docked';
 }
 
 /** Why remote control is refused right now (R18), or null. The device refuses mop washing and fast mapping itself. */
@@ -18108,13 +18125,14 @@ function remoteView(card) {
     const ctl = view.remote = { armed: false, note: null, block: null, moving: false, sources: new Map(), mods: {}, precision: false, root: null, parts: {}, listening: false, sticks: [], holds: [], keys: new Set(), dialog: null };
     const hass = () => card.hass;
     const text = (key, vars) => translate(hass(), key, vars);
+    const timeouts = { timeout: 'remoteZeit', timeoutUndock: 'remoteZeitAbdocken' };
     ctl.sender = new RemoteSender(hass, card.opts.entity, () => {
         if (ctl.sender.state === 'error' && ctl.armed) {
-            const reason = ctl.sender.error === 'timeout' ? text('remoteZeit') : ctl.sender.error;
+            const reason = timeouts[ctl.sender.error] ? text(timeouts[ctl.sender.error]) : ctl.sender.error;
             disarm(text('remoteFehler', { grund: reason }));
         }
         paint();
-    });
+    }, () => remoteDocked(card.model()));
 
     /** The one input of sticks, hold buttons and keys (R08): axes −1…1 per source, v forward, t left. */
     ctl.input = (source, axes) => {
@@ -18222,7 +18240,7 @@ function remoteView(card) {
         if (ctl.block) return 'blocked';
         if (!ctl.armed) return 'unarmed';
         const s = ctl.sender.state;
-        return s === 'moving' || s === 'stopping' || s === 'stopped' ? s : 'ready';
+        return s === 'moving' || s === 'undocking' || s === 'stopping' || s === 'stopped' ? s : 'ready';
     };
     const paint = () => {
         const p = ctl.parts;
@@ -18399,7 +18417,7 @@ function remoteView(card) {
         const p = ctl.parts, model = card.model(), real = model.state;
         const state = real ? real.state : null;
         p.state.textContent = real ? formatState(hass(), real) : '';
-        const docked = model.attr('docked') !== undefined ? model.attr('docked') === true : state === 'docked';
+        const docked = remoteDocked(model);
         const begun = model.attr('started') === true && model.attr('running') !== true && state !== 'returning';
         p.resume.hidden = !(model.can(CONTROLS.resume.feature) && (state === 'paused' || model.attr('paused') === true || begun));
         p.back.hidden = !(model.can(CONTROLS.return.feature) && !docked && state !== 'returning' && !UNUSABLE.includes(state));

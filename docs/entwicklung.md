@@ -531,7 +531,10 @@ Schalter), am Ende ein Chevron. Handlungsbedarf (Zubehör unter
   rotation }` ohne `prompt`; ein Aufruf gleichzeitig, ≥ 200 ms Abstand,
   neuester Wert; Stopp `{0,0}` mit Vorrang und einmal nach 300 ms; Fehler
   oder 2 s ohne Antwort → Zustand `error`, Stopp-Versuch, keine Bewegung
-  mehr. Ein Stopp ohne vorige Bewegung sendet nichts.
+  mehr. Der erste Schritt einer Bewegung an der Station (angedockt, seit dem
+  letzten vollständigen Stopp kein Schritt) wartet `undockMs` 10 s im Zustand
+  `undocking` („Wird ausgeführt“), Zeitüberschreitung dann `timeoutUndock`
+  (#1001, Nutzerentscheid 15.12.2026). Ein Stopp ohne vorige Bewegung sendet nichts.
 - Dialog: Ansichten mit `leave()` hören jedes Verlassen zuerst (×, Zurück,
   Escape, Zurück-Geste, Schließen), Ansichten mit `update(hass)` zeichnen
   sich selbst nach. Die Fernsteuerung hat `watch: []` und baut ihr DOM
