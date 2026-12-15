@@ -887,6 +887,8 @@ python3 "$HACS/scripts/vacuum-inventar-pruefen.py" --lauf "$HACS/artifacts/e2e/<
 
 ## Geprüft
 
+**15.12.2026 · 0.5.6, Abdocken wartet 10 s (#1001, Tag `v0.5.6`)** — Nutzerentscheid: der erste Fahrschritt einer Bewegung an der Station wartet `undockMs` 10 s im Zustand `undocking` („Wird ausgeführt“), alle weiteren Schritte behalten 2 s. Node-Tests: Sender (10 s, danach 2 s; eigene Zeitüberschreitung) und Ansicht. Abschlusslauf `karten-20261215-132746-c846dd` 14/14 grün (Node 866, 635 Bilder), Beleg gleich. Kein Live-Schaltversuch; das Abdocken selbst ist am Gerät nicht erneut geprüft.
+
 **27.11.2026 · 0.5.5, Live-Probe #1001 und Korrektur #1366 (Tag `v0.5.5`)** — Playwright steuert die echte Karte in der Testansicht `vacuum-m37` (Nutzer-OK, auch ohne Zuschauer); Browser-Sperre lässt nur `dreame_vacuum`/`vacuum` für `vacuum.x40_ultra` durch, protokolliert jeden Aufruf mit Zeitstempel; Fahrweg aus `camera.*_map` → `vacuum_position`.
 
 1. Fernsteuerung (REM-01): Grenzen unverändert. Präzision vor: 4 Schritte `velocity 50`, Abstand ≥ 200 ms, Stopp 0/0 1–3 ms nach dem Loslassen + Wiederholung nach 300 ms, Antwortzeit 135 ms, 0,6 s ≈ 16 cm. `A` (+128, 4 Schritte): Winkel 269° → 346° (gegen den Uhrzeigersinn = links), `D` (−128, 8 Schritte): 268° → 215° (rechts). Rückwärts −50 für 0,5 s: wenige mm. Tabwechsel mit gehaltenem `W`: Stopp sofort; Fenster-Blur: Stopp nach der Antwort des laufenden Aufrufs (~1 s). „Zurück zum Dock“ aus der Ansicht: nach 30 s angedockt. **Befund (3/3):** der erste Schritt beim Abdocken antwortet nach > 2 s → `timeoutMs` stoppt und nimmt die Freigabe; der Roboter hält, man muss neu starten. Bewusst nicht geändert (Nutzerentscheid offen).
