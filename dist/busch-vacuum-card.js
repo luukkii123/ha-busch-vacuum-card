@@ -377,8 +377,8 @@ const BuschUI = (() => {
  *   class MapEditor ........................ 15988
  *   Remote control ......................... 17937
  *   Map backup ............................. 18508
- *   class ImageZoom ........................ 18794
- *   Registration ........................... 19597
+ *   class ImageZoom ........................ 18812
+ *   Registration ........................... 19620
  */
 
 /*
@@ -393,7 +393,7 @@ const BuschUI = (() => {
  * repositories ship a single file, no sub folders).
  */
 
-const CARD_VERSION = '0.5.6';
+const CARD_VERSION = '0.5.7';
 /** #1011: default entity of getStubConfig per entity registry, see there. */
 const STUB_PICKS = new WeakMap();
 
@@ -18611,6 +18611,7 @@ const BACKUP_VIEW_TEXTS = {
         sicherungen: 'Sicherungen',
         sicherungenTitel: 'Kartensicherungen',
         sicherungenLeer: 'Keine Stände für diese Karte. Das Gerät legt sie bei der ersten Kartierung und beim Bearbeiten an.',
+        sicherungenAktualisieren: 'Liste wird aktualisiert … die neue Sicherung erscheint gleich.',
         sicherungTyp_original: 'Originalkarte',
         sicherungTyp_edited: 'Bearbeitete Karte',
         sicherungTyp_backup: 'Sicherungskarte',
@@ -18638,6 +18639,7 @@ const BACKUP_VIEW_TEXTS = {
         sicherungen: 'Backups',
         sicherungenTitel: 'Map backups',
         sicherungenLeer: 'No states for this map. The device makes them at the first mapping and when the map is edited.',
+        sicherungenAktualisieren: 'Updating the list … the new backup appears shortly.',
         sicherungTyp_original: 'Original map',
         sicherungTyp_edited: 'Edited map',
         sicherungTyp_backup: 'Backup map',
@@ -18724,6 +18726,8 @@ function backupsView(card, mapId) {
             }
             body.appendChild(noteLine(translate(hass, 'kartenKarte', { karte: map.name })));
             body.append(...backupStatusLines(hass, model));
+            const stale = backupListStale(view, map.entry.id, model);
+            if (stale) body.appendChild(noteLine(translate(hass, 'sicherungenAktualisieren'), 'busy'));
             if (!model.can('map_recovery') && !model.restricted) body.appendChild(noteLine(translate(hass, 'sicherungNurAnsehen')));
             const ctx = { card, model, hass, dialog };
             for (const part of BACKUP_PARTS) {
@@ -18738,12 +18742,26 @@ function backupsView(card, mapId) {
             const list = document.createElement('ul');
             list.className = 'backup-list';
             list.setAttribute('role', 'list');
+            if (stale) list.setAttribute('aria-busy', 'true');
             const rowCtx = Object.assign({ home: view, map }, ctx);
             entries.forEach((entry, i) => list.appendChild(backupRow(rowCtx, entry, i + 1)));
             body.appendChild(list);
         }
     };
     return view;
+}
+
+/**
+ * #1001: after a manual backup the device reports success before the integration delivers the new list,
+ * so the old states (and date) stay for a while. Until the list changes, at most BACKUP_TIMEOUT_MS,
+ * the view says it is being updated.
+ */
+function backupListStale(view, mapId, model) {
+    const refreshing = view.session && view.session.refreshing;
+    if (!refreshing) return false;
+    if (Date.now() < refreshing.until && view.session._statesSig(mapId, model) === refreshing.list) return true;
+    view.session.refreshing = null;
+    return false;
 }
 
 /** Parts of the list view between status and list (manual backup, file URL); filled by later tasks. */
@@ -19083,6 +19101,7 @@ function backupNowPart(ctx, view, map) {
     const label = translate(hass, 'sicherungJetzt');
     const now = BuschUI.action({ label, text: label, icon: 'mdi:cloud-upload-outline', variant: 'primary', disabled: !!reason, onClick: () => {
         const replaced = lastBackup(hass, card.model(), map.entry.id);
+        const before = session._statesSig(map.entry.id);
         session.backedUpAt = null; // every manual backup is a new one
         session.error = null;
         dialog.show(mapConfirm(card, session, {
@@ -19092,7 +19111,11 @@ function backupNowPart(ctx, view, map) {
             action: translate(hass, 'sicherungKnopf'),
             calls: [],
             backupNote: false,
-            done: (d) => d.backTo(view)
+            done: (d) => {
+                session.refreshing = { list: before, until: Date.now() + BACKUP_TIMEOUT_MS };
+                setTimeout(() => rerender(card), BACKUP_TIMEOUT_MS);
+                d.backTo(view);
+            }
         }));
     } });
     now.setAttribute('data-action', 'backup-now');

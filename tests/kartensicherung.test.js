@@ -319,6 +319,38 @@ test('BAK-02 Jetzt sichern: nur can(backup_map) und aktive Karte; Bestätigung o
   assert.equal(knopf(ohne, 'backup-now'), null, 'ohne backup_map kein Knopf');
 });
 
+// #1001 (live X40 27.11.): right after "Jetzt sichern" the list still showed the old date — the integration reports the
+// new list later than the status. Until the list changes (at most 60 s) the view says it is being updated.
+test('#1001 Nach „Jetzt sichern“: „Liste wird aktualisiert“ bis die neue Liste kommt, höchstens 60 s', async () => {
+  const lauf = async () => {
+    const k = aufbau({ kameras: { 'camera.robo_map_1': MIT_BACKUP() } });
+    const d = sicherungen(k);
+    assert.doesNotMatch(text(k), /Liste wird aktualisiert/, 'vor dem Sichern kein Hinweis');
+    knopf(k, 'backup-now').click();
+    knopf(k, 'confirm').click();
+    await mikro();
+    k.sauger({ map_backup_status: 'Running' });
+    k.sauger({ map_backup_status: 'Success' });
+    await mikro(); await mikro();
+    k.u.zurueck(); // backTo goes through history.go; the mock's popstate (as in the BAK-02 test above)
+    assert.equal(d._views.at(-1).title, 'Kartensicherungen', 'nach Erfolg zurück zur Liste');
+    assert.match(text(k), /Liste wird aktualisiert/);
+    assert.match(text(k), /01\.11\.2026 09:30/, 'alter Stand noch da, aber als veraltet gekennzeichnet');
+    assert.equal($d(k.u, '.backup-list').getAttribute('aria-busy'), 'true');
+    return k;
+  };
+  const k = await lauf();
+  const neu = staende('camera.robo_map_1', [EINTRAG('2026-12-15 12:00', 'Sicherungskarte', 4), EINTRAG('2026-04-26 13:23', 'Bearbeitete Karte', 2), EINTRAG('2024-11-21 10:20', 'Originalkarte', 1)]);
+  const alt = k.haus.states['camera.robo_map_1'];
+  k.karte.hass = k.haus.setze({ 'camera.robo_map_1': Object.assign({}, alt, { attributes: Object.assign({}, alt.attributes, neu) }) });
+  assert.doesNotMatch(text(k), /Liste wird aktualisiert/, 'neue Liste: Hinweis weg');
+  assert.match(text(k), /15\.12\.2026 12:00/);
+  assert.equal($d(k.u, '.backup-list').getAttribute('aria-busy'), null);
+  const still = await lauf();
+  still.u.uhr.vor(60000);
+  assert.doesNotMatch(text(still), /Liste wird aktualisiert/, 'ohne neue Liste nach 60 s kein Dauerhinweis');
+});
+
 test('BAK-02 Jetzt sichern mit vorhandenem Backup: Hinweis „kann die Sicherung vom <Datum> ersetzen“; Fehler und Zeitlimit (R12) mit Erneut, Karte unverändert', async () => {
   const k = aufbau({ kameras: { 'camera.robo_map_1': MIT_BACKUP() } });
   sicherungen(k);

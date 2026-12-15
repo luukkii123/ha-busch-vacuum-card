@@ -2176,6 +2176,30 @@ def bereich_sicherung(k):
                 page.evaluate("() => { window.closeDialogs(); document.documentElement.style.overflow = ''; }")
                 bak_geo.append({"label": label, "w": w, "h": h, "theme": th, "title": title, **g})
     report["backupDialogs"] = bak_geo
+    # #1001: after a manual backup the list says it is being updated until the integration delivers the new
+    # list. The state is set on the list's own session (no service call), as backupNowPart does after success.
+    aktualisiert = []
+    for th in THEMES:
+        page.set_viewport_size({"width": 390, "height": 844})
+        theme(th)
+        build("backup")
+        page.evaluate(bak_open, {"steps": bak_list})
+        ruhe()
+        aktualisiert.append({"theme": th, **page.evaluate("""() => {
+            const d = window.dialog(), v = d._views.at(-1), s = v.session;
+            if (!s) return { fehler: 'keine Sitzung' };
+            s.refreshing = { list: s._statesSig(3), until: Date.now() + 60000 };
+            d.render();
+            const sr = d.shadowRoot, list = sr.querySelector('.backup-list');
+            return { notes: Array.from(sr.querySelectorAll('.form-note[data-kind=busy]'), (n) => n.textContent),
+                     busy: list ? list.getAttribute('aria-busy') : null, entries: sr.querySelectorAll('.backup-entry').length }; }""")})
+        ruhe()
+        shot(f"sicherung-aktualisiert-390x844-{th}.png")
+        page.evaluate("() => { window.closeDialogs(); document.documentElement.style.overflow = ''; }")
+    report["backupRefreshing"] = aktualisiert
+    check("map backup: #1001 after a backup the list says it is being updated (busy note, aria-busy) and keeps its states, light and dark",
+          all(any("Liste wird aktualisiert" in n for n in x.get("notes", [])) and x.get("busy") == "true" and x.get("entries") == 3 for x in aktualisiert),
+          json.dumps(aktualisiert, ensure_ascii=False)[:600])
     calls_bak = page.evaluate("() => window.__serviceCalls.map((c) => c.service)")
     inside_b = lambda x: x.get("top", -9) >= -0.5 and x.get("bottom", 9e9) <= x.get("H", 0) + 0.5 and x.get("left", -9) >= -0.5 and x.get("right", 9e9) <= x.get("W", 0) + 0.5
     bad = [x for x in bak_geo if str(x["title"]).startswith("missing") or not inside_b(x) or x["small"] or x["smallFields"] or x["overflowX"] > 1
