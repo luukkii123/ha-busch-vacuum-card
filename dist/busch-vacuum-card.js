@@ -313,32 +313,32 @@ const BuschUI = (() => {
  * Contents (M49): every section marker of this file, by start line.
  * A marker is the line // SECTION: <name>; tests/gliederung.test.js checks both lists.
  *
- *   Localisation ........................... 408
- *   Configuration .......................... 1914
- *   Device model ........................... 2213
- *   Settings table ......................... 2382
- *   Map data and geometry .................. 2971
- *   Status and control ..................... 3138
- *   Task type, messages, progress .......... 3279
- *   Tasks .................................. 3310
- *   Map view ............................... 3598
- *   class MapView .......................... 3980
- *   Settings views ......................... 5819
- *   Cleaning settings ...................... 6821
- *   Station ................................ 7576
- *   Shortcuts .............................. 7829
- *   History ................................ 8088
- *   Styles ................................. 8950
- *   class BuschVacuumDialog ................ 11788
- *   class BuschVacuumCard .................. 12148
- *   Card editor ............................ 14198
- *   Map editor ............................. 14334
- *   class MapEditSession ................... 14940
- *   class MapEditor ........................ 15988
- *   Remote control ......................... 17937
- *   Map backup ............................. 18508
- *   class ImageZoom ........................ 18812
- *   Registration ........................... 19620
+ *   Localisation ........................... 368
+ *   Configuration .......................... 1874
+ *   Device model ........................... 2173
+ *   Settings table ......................... 2342
+ *   Map data and geometry .................. 2931
+ *   Status and control ..................... 3098
+ *   Task type, messages, progress .......... 3239
+ *   Tasks .................................. 3270
+ *   Map view ............................... 3558
+ *   class MapView .......................... 3940
+ *   Settings views ......................... 5779
+ *   Cleaning settings ...................... 6781
+ *   Station ................................ 7536
+ *   Shortcuts .............................. 7789
+ *   History ................................ 8048
+ *   Styles ................................. 8910
+ *   class BuschVacuumDialog ................ 11748
+ *   class BuschVacuumCard .................. 12108
+ *   Card editor ............................ 14158
+ *   Map editor ............................. 14294
+ *   class MapEditSession ................... 14900
+ *   class MapEditor ........................ 15948
+ *   Remote control ......................... 17897
+ *   Map backup ............................. 18468
+ *   class ImageZoom ........................ 18772
+ *   Registration ........................... 19580
  */
 
 /*
