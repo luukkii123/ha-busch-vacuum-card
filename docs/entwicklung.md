@@ -477,6 +477,32 @@ Schalter), am Ende ein Chevron. Handlungsbedarf (Zubehör unter
 - Bewusst: Raumwahl und Antipp-Modus im Dialog (Liste/Knöpfe), nicht über die
   Karte — der modale Dialog liegt mit Scrim davor (R04).
 
+## Reinigungsprofile (Modul cleaning-profiles)
+
+- Drei Schichten: `ProfileStore` (Daten), `ProfileDesk` (Ablauf und Zustand
+  ohne DOM: `view(model)`, `apply(id)`), darüber zwei Darstellungen im selben
+  Slot: `profileTiles` (breit) und `profileRow` + Ansicht `profile-pick`
+  (schmal). Ein Wechsel der Breite berührt weder Abo noch laufende Abfolge.
+- Speicher: `frontend/subscribe_system_data` und `get_`/`set_system_data`,
+  Schlüssel `busch_vacuum_card.profiles.<device_id>`, Wert `{ version: 1,
+  profiles }`. HA ersetzt den ganzen Wert ohne Versionsprüfung: `change(edit)`
+  liest vor jedem Schreiben neu und wendet nur die eigene Änderung an; `rev` je
+  Profil erkennt fremde Änderungen (Ansicht `profile-conflict`). `null` =
+  Startprofile anlegen, `[]` bleibt leer, unlesbar wird nie überschrieben.
+  Restlücke: Schreiben zwei Geräte zwischen Lesen und Schreiben des jeweils
+  anderen, gewinnt das letzte.
+- Abfolge: `PROFILE_KEYS` nacheinander über `writeSetting(…, settled)`, nächster
+  Wert erst nach Bestätigung (Modus, Feuchte und Waschintervall teilen einen
+  Gruppenwert der Integration). Scheitern von Modus oder CleanGenius, Beginn
+  einer Reinigung und Raumwerte beenden sie. Der Hinweis eines gescheiterten
+  Laufs rollt einmal ins Bild (`_revealError`), nur im Scrollbereich der Karte
+  und nie unter einem Finger.
+- Feuchte: Es zählt der feinste gemeldete Schlüssel (`wetness_level` vor
+  `mop_pad_humidity` vor `water_volume`); im Formular in Worten, die Zahl
+  bleibt, bis das Feld geändert wird.
+- Tests: `tests/profile.test.js`, Speicher-Attrappe `neueVerbindung` in
+  `tests/attrappe.js`; Bilder: Bereich `profile` in `render.py`.
+
 ## Verlauf (Modul history)
 
 - Menü: `MODULE_VIEWS.history` / `.cruising_history` → `historyView(card,
@@ -705,7 +731,7 @@ Schalter), am Ende ein Chevron. Handlungsbedarf (Zubehör unter
 
 ## Ansichten und Inventar (Release)
 
-- Jede Dialogansicht trägt eine `id` (`__internals.VIEW_IDS`, 42), der Dialog
+- Jede Dialogansicht trägt eine `id` (`__internals.VIEW_IDS`, 47), der Dialog
   setzt `data-view` am Blatt. `tests/dialog.test.js` vergleicht die ids im
   Quelltext mit `VIEW_IDS`; `render.py` zeichnet bei jedem Bild die offenen
   ids auf (`viewIds`/`views` im Bericht, Prüfung „views:“). Eine neue Ansicht
@@ -848,7 +874,8 @@ näher als 44 px liegen; dazu `karte-m10-rand-390-light` und
 `karte-m10-zoom-390-light`), `rhythmus` (M16: senkrechte Box-Abstände der
 Panelgruppen Meldungen, Station, Reiter, Kontext, Einstellungen,
 Verlaufsvorschau, 16 px zwischen, 8 px innerhalb, ±1 px, Bilder
-`panel-rhythmus-<all|room>-<390|1280>-<theme>`) und zuletzt `abrufe` (M19:
+`panel-rhythmus-<all|room>-<390|1280>-<theme>`), `profile` (Reinigungsprofile: Kacheln, Zeile und
+jede Ansicht, Bilder `profile-<fall>-<breite>-<theme>`) und zuletzt `abrufe` (M19:
 `camera_proxy`-Bildabrufe des ganzen Laufs gegen 795, nur ohne `--nur`).
 Netzfehler entstehen dort in der Seite (`NETZ_JS`, synthetische 500 ohne
 echten Abruf), Dienstantworten im Harness-Stub (`DIENST_JS`: ablehnen,

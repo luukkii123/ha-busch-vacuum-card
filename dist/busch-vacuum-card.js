@@ -313,32 +313,33 @@ const BuschUI = (() => {
  * Contents (M49): every section marker of this file, by start line.
  * A marker is the line // SECTION: <name>; tests/gliederung.test.js checks both lists.
  *
- *   Localisation ........................... 368
- *   Configuration .......................... 1874
- *   Device model ........................... 2173
- *   Settings table ......................... 2342
- *   Map data and geometry .................. 2931
- *   Status and control ..................... 3098
- *   Task type, messages, progress .......... 3239
- *   Tasks .................................. 3270
- *   Map view ............................... 3558
- *   class MapView .......................... 3940
- *   Settings views ......................... 5779
- *   Cleaning settings ...................... 6781
- *   Station ................................ 7536
- *   Shortcuts .............................. 7789
- *   History ................................ 8048
- *   Styles ................................. 8910
- *   class BuschVacuumDialog ................ 11748
- *   class BuschVacuumCard .................. 12108
- *   Card editor ............................ 14158
- *   Map editor ............................. 14294
- *   class MapEditSession ................... 14900
- *   class MapEditor ........................ 15948
- *   Remote control ......................... 17897
- *   Map backup ............................. 18468
- *   class ImageZoom ........................ 18772
- *   Registration ........................... 19580
+ *   Localisation ........................... 369
+ *   Configuration .......................... 1875
+ *   Device model ........................... 2174
+ *   Settings table ......................... 2343
+ *   Map data and geometry .................. 2935
+ *   Status and control ..................... 3102
+ *   Task type, messages, progress .......... 3243
+ *   Tasks .................................. 3274
+ *   Map view ............................... 3562
+ *   class MapView .......................... 3944
+ *   Settings views ......................... 5783
+ *   Cleaning settings ...................... 6785
+ *   Cleaning profiles ...................... 7540
+ *   Station ................................ 8665
+ *   Shortcuts .............................. 8918
+ *   History ................................ 9184
+ *   Styles ................................. 10046
+ *   class BuschVacuumDialog ................ 13127
+ *   class BuschVacuumCard .................. 13493
+ *   Card editor ............................ 15597
+ *   Map editor ............................. 15733
+ *   class MapEditSession ................... 16339
+ *   class MapEditor ........................ 17387
+ *   Remote control ......................... 19336
+ *   Map backup ............................. 19907
+ *   class ImageZoom ........................ 20211
+ *   Registration ........................... 21019
  */
 
 /*
@@ -353,7 +354,7 @@ const BuschUI = (() => {
  * repositories ship a single file, no sub folders).
  */
 
-const CARD_VERSION = '0.5.7';
+const CARD_VERSION = '0.6.0';
 /** #1011: default entity of getStubConfig per entity registry, see there. */
 const STUB_PICKS = new WeakMap();
 
@@ -2661,11 +2662,13 @@ function rerender(card) {
     if (card.dialog) card.dialog.render();
 }
 
-function settleWrite(card, key) {
+/** Ends a write; `failure` ({ reason } or { silent: true }) goes to its `settled`, null means confirmed. */
+function settleWrite(card, key, failure = null) {
     const pending = card.settingWrites.get(key);
     if (!pending) return;
     clearTimeout(pending.timer);
     card.settingWrites.delete(key);
+    if (pending.settled) pending.settled(failure);
 }
 
 /**
@@ -2715,22 +2718,23 @@ const errorText = (error) => String((error && (error.message || error.code)) || 
  * service answered (M3: `sending` until the answer, capped at SENDING_CAP_MS,
  * then `confirming`; some setters end silently). A confirmation after the note
  * clears it (settingState). Without `check` (actions) the service's answer is
- * the confirmation; `done` runs then. A second tap while one runs is ignored (R11).
+ * the confirmation; `done` runs then. `settled` hears every end (settleWrite)
+ * and stands for a write shown on the card, not only in the dialog. A second tap while one runs is ignored (R11).
  */
-function trackWrite(card, key, { want, check, call, label, done, failKey = 'schreibFehler' }) {
+function trackWrite(card, key, { want, check, call, label, done, settled, failKey = 'schreibFehler' }) {
     if (card.settingWrites.has(key)) return false;
     if (card.hass && card.hass.connected === false) return false; // M18: offline nothing is written
     card.settingNotes.delete(key);
     card.settingLate.delete(key);
-    const pending = { want, check: check || (() => false), timer: null, phase: 'sending' };
+    const pending = { want, check: check || (() => false), timer: null, phase: 'sending', settled };
     const name = label || (SETTINGS[key] ? settingLabel(card.hass, key) : translate(card.hass, 'aenderung'));
     const redraw = () => {
         rerender(card);
-        if (CARD_WRITES.includes(key)) card.update();
+        if (settled || CARD_WRITES.includes(key)) card.update();
     };
-    const fail = (text) => {
+    const fail = (text, failure = null) => {
         if (card.settingWrites.get(key) !== pending) return;
-        settleWrite(card, key);
+        settleWrite(card, key, failure);
         if (text) card.settingNotes.set(key, text);
         redraw();
     };
@@ -2738,7 +2742,7 @@ function trackWrite(card, key, { want, check, call, label, done, failKey = 'schr
         if (card.settingWrites.get(key) !== pending) return;
         if (check(card.model())) return fail('');
         card.settingLate.set(key, check);
-        fail(translate(card.hass, 'nichtUebernommen', { name }));
+        fail(translate(card.hass, 'nichtUebernommen', { name }), { silent: true });
     };
     if (check) pending.timer = setTimeout(unconfirmed, SENDING_CAP_MS);
     card.settingWrites.set(key, pending);
@@ -2752,20 +2756,20 @@ function trackWrite(card, key, { want, check, call, label, done, failKey = 'schr
         }
         if (done) done();
         fail('');
-    }, (error) => fail(translate(card.hass, failKey, { name, grund: errorText(error) })));
+    }, (error) => fail(translate(card.hass, failKey, { name, grund: errorText(error) }), { reason: errorText(error) }));
     redraw();
     return true;
 }
 
 /** The one writer of a setting: `vacuum_set_property { entity_id, key, value[, params] }`. */
-function writeSetting(card, key, value, params) {
+function writeSetting(card, key, value, params, settled) {
     const def = SETTINGS[key];
     const want = normalizeSetting(def.control, value);
     const wire = def.wire ? def.wire(want) : { key, value: def.control === 'switch' ? (want ? 1 : 0) : value, params };
     const data = { entity_id: card.opts.entity, key: wire.key, value: wire.value };
     if (wire.params) data.params = wire.params;
     return trackWrite(card, key, {
-        want,
+        want, settled,
         check: (model) => sameSetting(def.control, settingValue(model, key).value, want),
         call: () => callDevice(card.hass, 'dreame_vacuum', 'vacuum_set_property', data)
     });
@@ -5829,7 +5833,7 @@ const VIEW_IDS = ['menu', 'map-change', 'map-info', 'obstacle', 'floors', 'setti
     'clean-settings', 'rooms', 'room', 'rooms-apply-all', 'sequence', 'station-menu', 'station', 'station-confirm',
     'shortcut-menu', 'shortcut-manage', 'shortcut-rename', 'shortcut-delete', 'history', 'history-detail', 'history-obstacle',
     'reclean-confirm', 'remote', 'maps', 'map-rename', 'map-temporary', 'map-edit', 'map-confirm', 'map-dirty',
-    'backups', 'backup-image', 'backup-file', 'room-restore'];
+    'backups', 'backup-image', 'backup-file', 'room-restore', 'profiles', 'profile-pick', 'profile-edit', 'profile-delete', 'profile-conflict'];
 
 const MODULE_VIEWS = {
     settings: (card) => settingsView(card),
@@ -7533,6 +7537,1131 @@ function sequenceView(card) {
 }
 
 // ---------------------------------------------------------------------------
+// SECTION: Cleaning profiles
+// Cleaning profiles: shared storage, recognition, applying in order, and the
+// two presentations (tiles when wide, one row plus picker when narrow)
+// ---------------------------------------------------------------------------
+
+const PROFILE_TEXTS = {
+    de: {
+        profilTitel: 'Reinigungsprofil',
+        profileVerwalten: 'Profile verwalten',
+        profilAnlegen: 'Profil anlegen',
+        profilBearbeiten: 'Profil bearbeiten',
+        profilBearbeitenKurz: 'Bearbeiten',
+        profileLeer: 'Noch keine Profile',
+        profileLeerHinweis: 'Ein Tipp stellt Modus, Saugstufe und Feuchte ein.',
+        profileLeerGast: 'Ein Admin kann Profile anlegen.',
+        profileLaden: 'Profile werden geladen',
+        profileFehler: 'Profile nicht geladen',
+        profileFehlerHinweis: 'Reinigen und Einstellungen gehen weiterhin.',
+        profileUnlesbar: 'Die gespeicherten Profile sind unlesbar oder stammen aus einer neueren Version der Karte.',
+        profileWarten: 'Die Startprofile werden angelegt, sobald der Roboter erreichbar ist und nicht reinigt.',
+        profileKurzLaden: 'Wird geladen',
+        profileKurzFehler: 'Nicht geladen',
+        profilKeinesPasst: 'Reinigungsprofil · keines passt',
+        profilEigene: 'Eigene Werte',
+        profilEigeneHinweis: 'Eigene Werte: Kein Profil passt zu den aktuellen Einstellungen.',
+        profilGesperrt: 'Reinigungsprofil · gesperrt',
+        profilSperreAktiv: 'Während der Reinigung gesperrt. Danach wieder wählbar.',
+        profilSperreAktivKurz: 'Gesperrt, solange der Roboter reinigt',
+        profilRaumwerte: 'Raumwerte sind aktiv',
+        profilRaumwerteGrund: 'Jeder Raum hat eigene Werte, ein Profil hätte dort keine Wirkung.',
+        profilRaumwerteKurz: 'Raumwerte sind aktiv, ein Profil hätte keine Wirkung.',
+        profilRaumwerteAus: 'Raumwerte ausschalten',
+        profilRoboterWeg: 'Roboter nicht erreichbar',
+        profilWerteUnbekannt: 'Aktuelle Werte unbekannt',
+        profilLaeuft: 'Ein Profil wird gerade eingestellt.',
+        profilSchritt: 'Wird eingestellt: {feld} ({n} von {m})',
+        profilSchrittKurz: 'Wird eingestellt · {feld} ({n} von {m})',
+        profilUnvollstaendig: '„{name}“ ist nicht vollständig eingestellt.',
+        profilAbgelehnt: '{feld} „{wert}“ abgelehnt: {grund}.',
+        profilUnbestaetigt: '{feld} „{wert}“ nicht bestätigt: Der Roboter meldet einen anderen Wert.',
+        profilNichtImModus: 'in diesem Modus nicht verfügbar',
+        profilWirdGeaendert: 'eine andere Änderung läuft noch',
+        profilGesetztEins: '{feld} ist gesetzt.',
+        profilGesetzt: '{felder} und {feld} sind gesetzt.',
+        profilAbbruchActive: 'Abgebrochen: Eine Reinigung hat begonnen.',
+        profilAbbruchRooms: 'Abgebrochen: Raumwerte sind aktiv.',
+        profilErneut: 'Erneut versuchen',
+        profilFeld_cleangenius: 'CleanGenius',
+        profilFeld_cleaning_mode: 'Modus',
+        profilFeld_cleaning_route: 'Route',
+        profilFeld_suction_level: 'Saugstufe',
+        profilFeld_wetness_level: 'Wischfeuchte',
+        profilFeld_mop_pad_humidity: 'Wischfeuchte',
+        profilFeld_water_volume: 'Wassermenge',
+        profilFeld_repeats: 'Durchgänge',
+        profilDurchgaenge: '{n} Durchgänge',
+        profilStart_standard: 'Standard',
+        profilStart_mop: 'Nur wischen',
+        profilStart_vacuum: 'Nur saugen',
+        profilStart_spot: 'Spotreinigung',
+        profileGelten: 'Gilt für alle Geräte und Konten. Der Roboter wird dabei nicht verstellt.',
+        profilLeeres: 'Leeres Profil',
+        profilAusAktuellen: 'Aus aktuellen Werten',
+        profilStandardwerte: 'Standardwerte einsetzen',
+        profileSortieren: 'Sortieren',
+        profileSortierenHinweis: 'Reihenfolge mit den Pfeilen ändern.',
+        profilName: 'Name',
+        profilSymbol: 'Symbol',
+        profilHinweisGenius: 'Der Roboter wählt Modus, Saugstufe, Feuchte und Route selbst.',
+        profilHinweisOhneWischen: 'Ohne Wischen entfällt die Feuchte.',
+        profilHinweisOhneSaugen: 'Ohne Saugen entfällt die Saugstufe.',
+        profilHinweisRoute: 'Intensiv und Gründlich gibt es in diesem Modus nicht.',
+        profilHinweisDurchgaenge: 'Gilt für Raum, Zone und Spot.',
+        profilLoeschenFrage: 'Profil „{name}“ löschen? Es verschwindet auf allen Geräten.',
+        profilSpeicherFehler: '„{name}“ wurde nicht gespeichert ({grund}).',
+        profilKonfliktTitel: 'Trotzdem speichern?',
+        profilGeaendert: '„{name}“ wurde inzwischen geändert.',
+        profilWeg: '„{name}“ wurde inzwischen gelöscht.',
+        profilKonfliktGeaendert: 'Speichern ersetzt die Änderung von einem anderen Gerät.',
+        profilKonfliktWeg: 'Speichern legt es neu an.',
+        profilTrotzdem: 'Trotzdem speichern',
+        profilSymbol_robot_vacuum: 'Roboter',
+        profilSymbol_vacuum: 'Staubsauger',
+        profilSymbol_water_outline: 'Wasser',
+        profilSymbol_target: 'Ziel',
+        profilSymbol_creation_outline: 'Funkeln',
+        profilSymbol_broom: 'Besen',
+        profilSymbol_silverware_fork_knife: 'Essen',
+        profilSymbol_sofa_outline: 'Sofa',
+        profilSymbol_bed_outline: 'Bett',
+        profilSymbol_shower: 'Bad',
+        profilSymbol_paw: 'Pfote',
+        profilSymbol_weather_night: 'Nacht'
+    },
+    en: {
+        profilTitel: 'Cleaning profile',
+        profileVerwalten: 'Manage profiles',
+        profilAnlegen: 'Create profile',
+        profilBearbeiten: 'Edit profile',
+        profilBearbeitenKurz: 'Edit',
+        profileLeer: 'No profiles yet',
+        profileLeerHinweis: 'One tap sets mode, suction and moisture.',
+        profileLeerGast: 'An admin can create profiles.',
+        profileLaden: 'Loading profiles',
+        profileFehler: 'Profiles not loaded',
+        profileFehlerHinweis: 'Cleaning and settings still work.',
+        profileUnlesbar: 'The stored profiles are unreadable or come from a newer version of the card.',
+        profileWarten: 'The starter profiles are created as soon as the robot is reachable and not cleaning.',
+        profileKurzLaden: 'Loading',
+        profileKurzFehler: 'Not loaded',
+        profilKeinesPasst: 'Cleaning profile · none matches',
+        profilEigene: 'Own values',
+        profilEigeneHinweis: 'Own values: no profile matches the current settings.',
+        profilGesperrt: 'Cleaning profile · locked',
+        profilSperreAktiv: 'Locked while cleaning. Available again afterwards.',
+        profilSperreAktivKurz: 'Locked while the robot is cleaning',
+        profilRaumwerte: 'Room values are active',
+        profilRaumwerteGrund: 'Every room has its own values, a profile would have no effect there.',
+        profilRaumwerteKurz: 'Room values are active, a profile would have no effect.',
+        profilRaumwerteAus: 'Turn off room values',
+        profilRoboterWeg: 'Robot unreachable',
+        profilWerteUnbekannt: 'Current values unknown',
+        profilLaeuft: 'A profile is being applied.',
+        profilSchritt: 'Applying: {feld} ({n} of {m})',
+        profilSchrittKurz: 'Applying · {feld} ({n} of {m})',
+        profilUnvollstaendig: '“{name}” is not completely applied.',
+        profilAbgelehnt: '{feld} “{wert}” rejected: {grund}.',
+        profilUnbestaetigt: '{feld} “{wert}” not confirmed: the robot reports another value.',
+        profilNichtImModus: 'not available in this mode',
+        profilWirdGeaendert: 'another change is still running',
+        profilGesetztEins: '{feld} is set.',
+        profilGesetzt: '{felder} and {feld} are set.',
+        profilAbbruchActive: 'Stopped: a cleaning has started.',
+        profilAbbruchRooms: 'Stopped: room values are active.',
+        profilErneut: 'Try again',
+        profilFeld_cleangenius: 'CleanGenius',
+        profilFeld_cleaning_mode: 'Mode',
+        profilFeld_cleaning_route: 'Route',
+        profilFeld_suction_level: 'Suction',
+        profilFeld_wetness_level: 'Mop moisture',
+        profilFeld_mop_pad_humidity: 'Mop moisture',
+        profilFeld_water_volume: 'Water volume',
+        profilFeld_repeats: 'Passes',
+        profilDurchgaenge: '{n} passes',
+        profilStart_standard: 'Standard',
+        profilStart_mop: 'Mop only',
+        profilStart_vacuum: 'Vacuum only',
+        profilStart_spot: 'Spot cleaning',
+        profileGelten: 'Applies to all devices and accounts. The robot is not changed.',
+        profilLeeres: 'Empty profile',
+        profilAusAktuellen: 'From current values',
+        profilStandardwerte: 'Use default values',
+        profileSortieren: 'Sort',
+        profileSortierenHinweis: 'Change the order with the arrows.',
+        profilName: 'Name',
+        profilSymbol: 'Icon',
+        profilHinweisGenius: 'The robot chooses mode, suction, moisture and route itself.',
+        profilHinweisOhneWischen: 'Without mopping there is no moisture.',
+        profilHinweisOhneSaugen: 'Without vacuuming there is no suction.',
+        profilHinweisRoute: 'Intensive and Deep are not available in this mode.',
+        profilHinweisDurchgaenge: 'Applies to room, zone and spot.',
+        profilLoeschenFrage: 'Delete profile “{name}”? It disappears on all devices.',
+        profilSpeicherFehler: '“{name}” was not saved ({grund}).',
+        profilKonfliktTitel: 'Save anyway?',
+        profilGeaendert: '“{name}” was changed in the meantime.',
+        profilWeg: '“{name}” was deleted in the meantime.',
+        profilKonfliktGeaendert: 'Saving replaces the change from another device.',
+        profilKonfliktWeg: 'Saving creates it again.',
+        profilTrotzdem: 'Save anyway',
+        profilSymbol_robot_vacuum: 'Robot',
+        profilSymbol_vacuum: 'Vacuum cleaner',
+        profilSymbol_water_outline: 'Water',
+        profilSymbol_target: 'Target',
+        profilSymbol_creation_outline: 'Sparkle',
+        profilSymbol_broom: 'Broom',
+        profilSymbol_silverware_fork_knife: 'Food',
+        profilSymbol_sofa_outline: 'Sofa',
+        profilSymbol_bed_outline: 'Bed',
+        profilSymbol_shower: 'Bath',
+        profilSymbol_paw: 'Paw',
+        profilSymbol_weather_night: 'Night'
+    }
+};
+addTexts('PROFILE_TEXTS', PROFILE_TEXTS);
+
+const PROFILE_VERSION = 1;
+const PROFILE_NAME_MAX = 60;
+const PROFILE_ICONS = ['mdi:robot-vacuum', 'mdi:vacuum', 'mdi:water-outline', 'mdi:target', 'mdi:creation-outline', 'mdi:broom',
+    'mdi:silverware-fork-knife', 'mdi:sofa-outline', 'mdi:bed-outline', 'mdi:shower', 'mdi:paw', 'mdi:weather-night'];
+
+/**
+ * The profile's device values in the order they are written: CleanGenius first (while it is on the
+ * option lists are empty), then the mode (it changes the route list and may reset the route).
+ */
+const PROFILE_KEYS = ['cleangenius', 'cleaning_mode', 'cleaning_route', 'suction_level', 'wetness_level', 'mop_pad_humidity', 'water_volume'];
+const WATER_KEYS = ['wetness_level', 'mop_pad_humidity', 'water_volume'];
+/** The number behind each word, [normal, with `mop_clean_frequency`]; read back by wetnessWord. */
+const WETNESS = { 'Slightly dry': [5, 2], Moist: [16, 8], Wet: [27, 15] };
+/** Routes that exist only while mopping, unless the device has `cleaning_route_v2`. */
+const MOP_ROUTES = ['Intensive', 'Deep'];
+
+const geniusOn = (value) => !['', 'off'].includes(enumName(value));
+const vacuums = (mode) => enumName(mode) !== 'mopping';
+const mops = (mode) => enumName(mode) !== 'sweeping';
+const profileIcon = (profile) => (/^mdi:[a-z0-9-]+$/.test(profile.icon) ? profile.icon : PROFILE_ICONS[0]);
+
+function wetnessWord(model, value) {
+    if (value > (model.can('mop_clean_frequency') ? 14 : 26)) return 'Wet';
+    return value < 6 ? 'Slightly dry' : 'Moist';
+}
+
+/** `word` (Slightly dry / Moist / Wet) as the value the device takes under `key`. */
+function waterValue(model, key, word) {
+    if (key === 'wetness_level') return WETNESS[word][model.can('mop_clean_frequency') ? 1 : 0];
+    return key === 'water_volume' ? { 'Slightly dry': 'Low', Moist: 'Medium', Wet: 'High' }[word] : word;
+}
+
+/** The wetness key this device reports, the finest first; undefined without one. */
+const waterKey = (model) => WATER_KEYS.find((key) => settingValue(model, key).value !== undefined);
+
+/** The profile's keys that have an effect in its mode; CleanGenius chooses the others itself. */
+function profileFields(profile) {
+    if (geniusOn(profile.cleangenius)) return ['cleangenius'];
+    return PROFILE_KEYS.filter((key) => profile[key] !== undefined && (key !== 'suction_level' || vacuums(profile.cleaning_mode))
+        && (!WATER_KEYS.includes(key) || mops(profile.cleaning_mode)));
+}
+
+/** Only what has an effect is stored. */
+const trimProfile = (values) => Object.assign(Object.fromEntries(profileFields(values).map((key) => [key, values[key]])), { repeats: values.repeats });
+
+/** What applying has to reach, in order. A profile without the field still needs CleanGenius off. */
+function profileWants(profile) {
+    const fields = profileFields(profile);
+    return (fields.includes('cleangenius') ? fields : ['cleangenius', ...fields]).map((key) => [key, profile[key] === undefined ? 'Off' : profile[key]]);
+}
+
+function profileValueSet(model, key, want) {
+    const now = settingValue(model, key).value;
+    if (key === 'cleangenius' && !geniusOn(want)) return !geniusOn(now);
+    return now !== undefined && sameSetting(SETTINGS[key].control, now, want);
+}
+
+/** The profile the reported values match (repeats are not reported and do not count); on a tie the one tapped last. */
+function activeProfile(model, profiles, last) {
+    const hits = profiles.filter((profile) => profileWants(profile).every(([key, want]) => profileValueSet(model, key, want)));
+    return hits.find((profile) => profile.id === last) || hits[0] || null;
+}
+
+/** The values the robot reports now, or null when it reports no mode. */
+function currentProfile(model) {
+    const values = {};
+    for (const key of ['cleangenius', 'cleaning_mode', 'cleaning_route', 'suction_level', waterKey(model)]) {
+        const value = key && settingValue(model, key).value;
+        if (value !== undefined) values[key] = value;
+    }
+    return values.cleaning_mode === undefined ? null : Object.assign(values, { repeats: 1 });
+}
+
+/** Values of an empty profile. */
+function defaultProfile(model) {
+    const water = waterKey(model) || 'mop_pad_humidity';
+    const modes = model.attr('cleaning_mode_list');
+    const mode = 'Sweeping and mopping';
+    return {
+        cleangenius: 'Off', cleaning_mode: !Array.isArray(modes) || !modes.length || modes.includes(mode) ? mode : modes[0],
+        cleaning_route: 'Standard', suction_level: 'Standard', [water]: waterValue(model, water, 'Moist'), repeats: 1
+    };
+}
+
+/** The four starters; null while the robot does not report values a "Standard" could be made of. */
+function starterProfiles(hass, model) {
+    const now = currentProfile(model);
+    if (!now) return null;
+    const water = waterKey(model), modes = model.attr('cleaning_mode_list');
+    const make = (id, icon, values) => {
+        const known = Object.fromEntries(Object.entries(values).filter(([key]) => key in now));
+        return Object.assign({ id, rev: 1, name: translate(hass, 'profilStart_' + id), icon }, trimProfile(known));
+    };
+    const wet = (word) => (water ? { [water]: waterValue(model, water, word) } : {});
+    const off = { cleangenius: 'Off', cleaning_route: 'Standard', repeats: 1 };
+    return [
+        make('standard', 'mdi:robot-vacuum', now),
+        make('mop', 'mdi:water-outline', { ...off, cleaning_mode: 'Mopping', ...wet('Moist') }),
+        make('vacuum', 'mdi:vacuum', { ...off, cleaning_mode: 'Sweeping', suction_level: 'Turbo' }),
+        make('spot', 'mdi:target', { ...off, cleaning_mode: 'Sweeping and mopping', suction_level: 'Turbo', ...wet('Wet'), repeats: 2 })
+    ].filter((profile) => profile.id === 'standard' || !Array.isArray(modes) || !modes.length || modes.includes(profile.cleaning_mode));
+}
+
+/** The stored value: { missing, profiles }, or null when this version cannot read it. */
+function readProfiles(value) {
+    if (value === null || value === undefined) return { missing: true, profiles: [] };
+    if (typeof value !== 'object' || value.version !== PROFILE_VERSION || !Array.isArray(value.profiles)) return null;
+    const fine = value.profiles.every((p) => p && typeof p === 'object' && typeof p.id === 'string' && p.id && typeof p.name === 'string');
+    return fine && new Set(value.profiles.map((p) => p.id)).size === value.profiles.length ? { missing: false, profiles: value.profiles } : null;
+}
+
+/**
+ * The profiles of one robot in the storage all users and devices of this Home Assistant share
+ * (the system data of HA, see load and change; writing needs an admin, the server checks it). HA replaces the whole
+ * value without a version check, so every write reads first and applies only its own change.
+ */
+class ProfileStore {
+    constructor(changed) {
+        this.changed = changed;
+        this.starters = null; // shown while nothing is stored
+        this.stop();
+        this.queue = Promise.resolve();
+    }
+
+    /** Subscribes once per connection and key. */
+    follow(connection, key) {
+        if (this.key === key && this.connection === connection) return;
+        this.stop();
+        this.connection = connection;
+        this.key = key;
+        this.load();
+    }
+
+    stop() {
+        this.turn = {};
+        if (this.release) this.release();
+        this.release = null;
+        this.connection = undefined;
+        this.key = '';
+        this.status = 'loading'; // loading | ready | error | unreadable | absent (this HA has no such storage)
+        this.missing = false;
+        this.stored = [];
+        this.starters = null;
+        this.seeded = false;
+    }
+
+    get profiles() {
+        return this.missing ? this.starters || [] : this.stored;
+    }
+
+    load() {
+        const { connection, key } = this;
+        const turn = this.turn = {};
+        if (this.release) this.release();
+        this.release = null;
+        if (!connection || typeof connection.subscribeMessage !== 'function') {
+            this.status = 'absent';
+            return;
+        }
+        this.status = 'loading';
+        const live = () => this.turn === turn;
+        const quit = (off) => () => Promise.resolve().then(off).catch(() => { /* the connection ended first */ });
+        Promise.resolve().then(() => connection.subscribeMessage((message) => { if (live()) this.take(message && message.value); }, { type: 'frontend/subscribe_system_data', key }))
+            .then((off) => { if (live()) this.release = quit(off); else quit(off)(); }, (error) => {
+                if (!live()) return;
+                this.status = error && error.code === 'unknown_command' ? 'absent' : 'error';
+                this.changed();
+            });
+    }
+
+    take(value) {
+        const read = readProfiles(value);
+        this.status = read ? 'ready' : 'unreadable';
+        this.missing = !!read && read.missing;
+        this.stored = read ? read.profiles : [];
+        this.changed();
+    }
+
+    /** `edit(profiles, missing)` gets the newest list and returns the new one, or null for no write. */
+    change(edit) {
+        const { connection, key, turn } = this;
+        const job = this.queue.then(async () => {
+            const answer = await connection.sendMessagePromise({ type: 'frontend/get_system_data', key });
+            const old = answer && answer.value, read = readProfiles(old);
+            if (!read) {
+                if (this.turn === turn) this.take(old);
+                throw { code: 'unreadable' };
+            }
+            const next = edit(read.missing ? this.starters || [] : read.profiles, read.missing);
+            const value = next ? Object.assign({}, old, { version: PROFILE_VERSION, profiles: next }) : old;
+            if (next) await connection.sendMessagePromise({ type: 'frontend/set_system_data', key, value });
+            if (this.turn === turn) this.take(value);
+        });
+        this.queue = job.catch(() => { /* the caller shows it */ });
+        return job;
+    }
+
+    /** Stores the starters once; a failure is no message, the next own change stores them too. */
+    seed() {
+        if (this.seeded) return;
+        this.seeded = true;
+        this.change((profiles, missing) => (missing ? profiles : null)).catch(() => { /* see above */ });
+    }
+}
+
+/** Why no profile can be chosen now: 'offline' | 'active' | 'rooms' | ''. */
+function profileLock(model, active) {
+    if (model.hass.connected === false || robotOffline(model)) return 'offline';
+    if (active) return 'active';
+    return model.attr('customized_cleaning') === true ? 'rooms' : '';
+}
+
+/**
+ * Data and course of the profiles for one card, without any DOM: both presentations read `view()`
+ * and call `apply()`, so changing the width touches neither the storage nor a running sequence.
+ */
+class ProfileDesk {
+    constructor(card) {
+        this.card = card;
+        this.store = new ProfileStore(() => this.changed());
+        this.reset();
+    }
+
+    reset() {
+        this.stopRun();
+        this.store.stop();
+        this.error = null; // { id, title, text } of the last run
+        this.last = null; // id tapped last
+        this.active = false;
+    }
+
+    stopRun() {
+        if (this.run) clearTimeout(this.run.timer);
+        this.run = null;
+    }
+
+    reload() {
+        this.store.load();
+        this.changed();
+    }
+
+    changed() {
+        this.card.update();
+        const dialog = this.card.dialog;
+        if (dialog && dialog.current && ['profiles', 'profile-pick'].includes(dialog.current.id)) dialog.refresh();
+    }
+
+    /** From every card update: the subscription, the starters and a waiting step. */
+    onHass(model, active) {
+        this.active = active;
+        const id = this.card.opts.entity, entry = model.hass.entities && model.hass.entities[id];
+        if (!this.card.isConnected || !model.can('dreame_vacuum.vacuum_set_property')) return;
+        this.store.follow(model.hass.connection, 'busch_vacuum_card.profiles.' + ((entry && entry.device_id) || id));
+        const store = this.store;
+        if (store.status === 'ready' && store.missing) {
+            if (!store.starters && !robotOffline(model) && !active) store.starters = starterProfiles(model.hass, model);
+            if (store.starters && isAdmin(model.hass)) store.seed();
+        }
+        this.later();
+    }
+
+    /** Everything a presentation shows, or null when this device or Home Assistant has no profiles. */
+    view(model) {
+        const { store, run, card } = this;
+        const hass = model.hass;
+        if (store.status === 'absent' || !store.key || (settingValue(model, 'cleaning_mode').source === null && !robotOffline(model))) return null;
+        const lock = profileLock(model, this.active);
+        const active = run || lock === 'rooms' ? null : activeProfile(model, store.profiles, this.last);
+        if (this.error && active && active.id === this.error.id) this.error = null; // confirmed late after all
+        const rooms = lock === 'rooms' ? settingState(card, model, 'customized_cleaning') : null;
+        return {
+            status: store.status === 'ready' && store.missing && !store.starters ? 'waiting' : store.status,
+            profiles: store.profiles,
+            admin: isAdmin(hass),
+            active: active && active.id,
+            run: run && { id: run.profile.id, name: run.profile.name, icon: run.profile.icon, key: run.key, at: run.tried.length + 1, of: run.of },
+            lock: run ? '' : lock,
+            offline: hass.connected === false,
+            error: this.error,
+            rooms: rooms && { locked: rooms.locked || rooms.busy, note: rooms.busy ? translate(hass, 'speichert') : rooms.note || rooms.reason }
+        };
+    }
+
+    /** Sets the profile's values, never starts a cleaning. */
+    apply(id) {
+        const model = this.card.model();
+        const profile = this.store.profiles.find((p) => p.id === id);
+        if (!profile || this.run || profileLock(model, this.active)) return;
+        this.card.haptic();
+        this.error = null;
+        this.last = id;
+        this.run = { profile, tried: [], done: [], failed: [], key: '', of: 0, timer: null };
+        this.next();
+    }
+
+    roomValuesOff() {
+        writeSetting(this.card, 'customized_cleaning', false, undefined, () => { /* the note stands in settingNotes */ });
+    }
+
+    /** The next look at the run, never inside the redraw that led to it. */
+    later() {
+        const run = this.run;
+        if (run) Promise.resolve().then(() => { if (this.run === run) this.advance(); });
+    }
+
+    advance() {
+        const model = this.card.model(), lock = profileLock(model, this.active);
+        if (lock === 'active' || lock === 'rooms') return this.finish(lock);
+        const pending = this.run.key && this.card.settingWrites.get(this.run.key);
+        if (!pending) return this.next();
+        if (pending.check(model)) settleWrite(this.card, this.run.key);
+    }
+
+    /** One value at a time: the integration keeps mode, moisture and wash interval in one group value. */
+    next() {
+        const run = this.run, { card } = this, model = card.model();
+        const open = profileWants(run.profile).filter(([key, want]) => !run.tried.includes(key) && !profileValueSet(model, key, want));
+        if (!open.length) return this.finish();
+        const [key, want] = open[0];
+        const fresh = run.key !== key;
+        run.key = key;
+        run.of = run.tried.length + open.length;
+        const settled = (failure) => {
+            if (this.run !== run) return;
+            clearTimeout(run.timer);
+            run.timer = null;
+            run.tried.push(key);
+            run.key = '';
+            if (!failure) run.done.push(key);
+            else run.failed.push(Object.assign({ key, want }, failure));
+            if (failure && (key === 'cleangenius' || key === 'cleaning_mode')) this.finish('mode');
+            else this.later();
+        };
+        // The route list follows the mode; a route it lacks would be refused.
+        const routes = key === 'cleaning_route' && model.attr('cleaning_route_list');
+        if (Array.isArray(routes) && !routes.some((route) => sameSetting('select', route, want))) {
+            if (!run.timer) run.timer = setTimeout(() => settled({ reason: translate(card.hass, 'profilNichtImModus') }), OPTIMISTIC_HOLD_MS);
+            if (fresh) card.update();
+            return;
+        }
+        clearTimeout(run.timer);
+        run.timer = null;
+        if (!writeSetting(card, key, want, undefined, settled)) settled({ reason: translate(card.hass, card.hass.connected === false ? 'stufeOffline' : 'profilWirdGeaendert') });
+    }
+
+    /** `stop`: 'mode' (nothing else makes sense without it) or the lock that ended the run. */
+    finish(stop) {
+        const run = this.run, { card } = this, hass = card.hass, model = card.model();
+        this.stopRun();
+        if (!stop) {
+            card.repeats = Math.min(3, Math.max(1, Math.round(Number(run.profile.repeats)) || 1));
+            // A later value may have changed an earlier one again.
+            for (const [key, want] of profileWants(run.profile)) {
+                if (!run.failed.some((f) => f.key === key) && !profileValueSet(model, key, want)) run.failed.push({ key, want, silent: true });
+            }
+        }
+        if (stop || run.failed.length) {
+            const word = (key) => translate(hass, 'profilFeld_' + key);
+            const lines = run.failed.map((f) => translate(hass, f.silent ? 'profilUnbestaetigt' : 'profilAbgelehnt',
+                { feld: word(f.key), wert: profileWord(hass, model, f.key, f.want), grund: String(f.reason).replace(/\.\s*$/, '') }));
+            if (stop === 'active' || stop === 'rooms') lines.push(translate(hass, stop === 'active' ? 'profilAbbruchActive' : 'profilAbbruchRooms'));
+            const set = run.done.filter((key) => !run.failed.some((f) => f.key === key)).map(word);
+            const feld = set.pop();
+            if (feld) lines.push(translate(hass, set.length ? 'profilGesetzt' : 'profilGesetztEins', { feld, felder: set.join(', ') }));
+            this.error = { id: run.profile.id, title: translate(hass, 'profilUnvollstaendig', { name: run.profile.name }), text: lines.join(' ') };
+        }
+        card.update();
+    }
+}
+
+/** A profile value in words; the wetness number by its step. */
+const profileWord = (hass, model, key, value) => (key === 'wetness_level' ? optionLabel(hass, 'mop_pad_humidity', wetnessWord(model, value)) : optionLabel(hass, key, value));
+
+/** The values in one line, as in the lists. */
+function profileLine(hass, model, profile) {
+    const fields = profileFields(profile), genius = geniusOn(profile.cleangenius);
+    const parts = (genius ? fields : ['cleaning_mode', 'suction_level', ...WATER_KEYS, 'cleaning_route'].filter((key) => fields.includes(key))).map((key) => {
+        const word = profileWord(hass, model, key, profile[key]), name = translate(hass, 'profilFeld_' + key);
+        if (key === 'cleangenius') return name + ': ' + word;
+        return key === 'cleaning_route' || key === 'suction_level' ? name + ' ' + word : word;
+    });
+    if (profile.repeats > 1) parts.push(translate(hass, 'profilDurchgaenge', { n: profile.repeats }));
+    return parts.join(' · ');
+}
+
+/** Puts `nodes` into `parent` without taking a staying node out of the document (M4: a begun tap survives). */
+function syncChildren(parent, nodes) {
+    for (const old of Array.from(parent.childNodes)) if (!nodes.includes(old)) old.remove();
+    nodes.forEach((node, i) => { if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] || null); });
+}
+
+function textSpan(className, text) {
+    const node = document.createElement('span');
+    node.className = className;
+    node.textContent = text;
+    return node;
+}
+
+/** A symbol and its words in one line: hints, notes and errors of the panel. */
+function iconNote(className, icon, text) {
+    const node = document.createElement('div');
+    node.className = className;
+    node.append(quietIcon(icon), textSpan('', text));
+    return node;
+}
+
+function quietIcon(name, className = '') {
+    const node = BuschUI.ha.icon(name);
+    node.setAttribute('aria-hidden', 'true');
+    if (className) node.classList.add(className);
+    return node;
+}
+
+/** A button of the profile parts: words, its action name and what it does. */
+function profileButton(hass, textKey, action, onClick, { variant = 'secondary', className = '', disabled = false } = {}) {
+    const text = translate(hass, textKey);
+    const node = BuschUI.action({ label: text, text, variant, disabled, onClick });
+    node.setAttribute('data-action', action);
+    if (className) node.classList.add(className);
+    return node;
+}
+
+/** Notes with a button below the tiles or the row: refused values, room values, loading failed. */
+function profileNote(kind, icon, { title, text, button }) {
+    const note = iconNote(kind, icon, '');
+    note.classList.add('profile-error');
+    const words = note.querySelector('span');
+    if (title) {
+        const strong = document.createElement('strong');
+        strong.textContent = title;
+        words.appendChild(strong);
+    }
+    words.append(textSpan('', text), button);
+    return note;
+}
+
+/** `wide`: the tiles have no row naming the lock, so one compact note says it with its reason. */
+function profileNotes(card, view, wide = false) {
+    const hass = card.hass, desk = card.profiles, nodes = [];
+    if (view.rooms) {
+        nodes.push(profileNote(wide ? 'task-note rooms-lock' : 'task-note', wide ? 'mdi:lock-outline' : 'mdi:information-outline', {
+            text: [translate(hass, wide ? 'profilRaumwerteKurz' : 'profilRaumwerteGrund'), view.rooms.note].filter(Boolean).join(' '),
+            button: profileButton(hass, 'profilRaumwerteAus', 'profile-rooms-off', () => desk.roomValuesOff(), { className: 'row-action', disabled: view.rooms.locked })
+        }));
+    }
+    if (view.error && !view.run) {
+        const note = profileNote('task-error', 'mdi:alert-circle-outline', {
+            title: view.error.title, text: view.error.text,
+            button: profileButton(hass, 'profilErneut', 'profile-retry', () => desk.apply(view.error.id), { className: 'row-action', disabled: !!view.lock })
+        });
+        note.setAttribute('role', 'alert');
+        nodes.push(note);
+    }
+    return nodes;
+}
+
+const stepText = (hass, run, key) => translate(hass, key, { feld: translate(hass, 'profilFeld_' + (run.key || 'cleaning_mode')), n: Math.min(run.at, run.of), m: run.of });
+const lockText = (hass, view) => translate(hass, view.lock === 'active' ? 'profilSperreAktiv' : view.offline ? 'stufeOffline' : 'profilRoboterWeg');
+
+/** The line that says why nothing is chosen or can be chosen; id `profile-status` for the locked buttons. */
+function profileStatus(hass, view) {
+    if (view.rooms) return null; // profileNotes says it, with the button
+    const [icon, text] = view.run ? ['mdi:progress-clock', stepText(hass, view.run, 'profilSchritt')]
+        : view.lock ? ['mdi:lock-outline', lockText(hass, view)]
+            : !view.active && !view.error ? ['mdi:information-outline', translate(hass, 'profilEigeneHinweis')] : [];
+    if (!text) return null;
+    const note = iconNote('task-hint', icon, text);
+    note.id = 'profile-status';
+    note.setAttribute('role', 'status');
+    return note;
+}
+
+/** Wide: heading, tiles, status. `slot` holds the nodes of the last draw; tiles stay the same nodes. */
+function profileTiles(card, view, slot) {
+    const hass = card.hass, desk = card.profiles, title = translate(hass, 'profilTitel');
+    const head = slot.querySelector('.rooms-head') || document.createElement('div');
+    head.className = 'rooms-head';
+    const heading = head.querySelector('h3') || document.createElement('h3');
+    heading.className = 'rooms-title';
+    heading.textContent = title;
+    const manage = head.querySelector('button') || document.createElement('button');
+    BuschUI.action({ node: manage, label: translate(hass, 'profileVerwalten'), text: translate(hass, 'verwalten'), variant: 'quiet', onClick: () => card.openDialog(profileManageView(card)) });
+    manage.classList.add('text-action');
+    manage.setAttribute('data-action', 'profile-manage');
+    manage.setAttribute('aria-haspopup', 'dialog');
+    syncChildren(head, view.status === 'ready' && view.profiles.length && view.admin ? [heading, manage] : [heading]);
+    const block = (kind, spec) => [head, BuschUI.stateBlock(Object.assign({ kind }, spec))];
+    if (view.status === 'loading') return block('loading', { title: translate(hass, 'profileLaden') });
+    if (view.status === 'waiting') return block('loading', { title: translate(hass, 'profileLeer'), hint: translate(hass, 'profileWarten') });
+    if (view.status !== 'ready') {
+        const nodes = block('error', { title: translate(hass, 'profileFehler'), hint: translate(hass, view.status === 'unreadable' ? 'profileUnlesbar' : 'profileFehlerHinweis') });
+        nodes[1].appendChild(profileButton(hass, 'erneutLaden', 'profile-reload', () => desk.reload()));
+        return nodes;
+    }
+    if (!view.profiles.length) {
+        const nodes = block('empty', { icon: 'mdi:playlist-plus', title: translate(hass, 'profileLeer'), hint: translate(hass, view.admin ? 'profileLeerHinweis' : 'profileLeerGast') });
+        if (view.admin) nodes[1].appendChild(profileButton(hass, 'profilAnlegen', 'profile-create', () => card.openDialog(profileEditView(card, null, { current: true }))));
+        return nodes;
+    }
+    const grid = slot.querySelector('.profile-grid') || document.createElement('div');
+    grid.className = 'profile-grid';
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', title);
+    const kept = new Map(Array.from(grid.childNodes, (node) => [node.getAttribute('data-profile'), node]));
+    syncChildren(grid, view.profiles.map((profile) => {
+        const on = view.active === profile.id, busy = !!view.run && view.run.id === profile.id;
+        const node = kept.get(profile.id) || document.createElement('button');
+        BuschUI.action({ node, label: profile.name, disabled: !!view.lock || (!!view.run && !busy), onClick: () => desk.apply(profile.id) });
+        node.classList.add('profile');
+        node.setAttribute('data-profile', profile.id);
+        node.setAttribute('aria-pressed', String(on));
+        if (busy) node.setAttribute('aria-busy', 'true');
+        else node.removeAttribute('aria-busy');
+        const icon = node.childNodes[0] || quietIcon(profileIcon(profile));
+        icon.setAttribute('icon', busy ? 'mdi:progress-clock' : profileIcon(profile));
+        const name = node.querySelector('.profile-name') || textSpan('profile-name', '');
+        name.textContent = profile.name;
+        syncChildren(node, [icon, name, ...(on ? [node.querySelector('.profile-check') || quietIcon('mdi:check-circle', 'profile-check')] : [])]);
+        return node;
+    }));
+    return [head, grid, profileStatus(hass, view), ...profileNotes(card, view, true)].filter(Boolean);
+}
+
+/** Narrow: one row with the current profile; it opens choosing and managing in one view. */
+function profileRow(card, view, slot) {
+    const hass = card.hass, desk = card.profiles;
+    const known = view.profiles.find((p) => p.id === view.active);
+    const t = (key) => translate(hass, key);
+    let [icon, label, name, end] = known ? [profileIcon(known), t('profilTitel'), known.name, 'mdi:chevron-down']
+        : ['mdi:tune-variant', t('profilKeinesPasst'), t('profilEigene'), 'mdi:chevron-down'];
+    if (view.status === 'loading') [icon, label, name, end] = ['mdi:timer-sand', t('profilTitel'), t('profileKurzLaden'), ''];
+    else if (view.status === 'waiting') [icon, label, name, end] = ['mdi:timer-sand', t('profilTitel'), t('profileLeer'), ''];
+    else if (view.status !== 'ready') [icon, label, name, end] = ['mdi:alert-circle-outline', t('profilTitel'), t('profileKurzFehler'), ''];
+    else if (!view.profiles.length) [icon, label, name, end] = view.admin ? ['mdi:plus', t('profileLeer'), t('profilAnlegen'), 'mdi:chevron-right'] : ['mdi:information-outline', t('profilTitel'), t('profileLeer'), ''];
+    else if (view.run) [icon, label, name] = ['mdi:progress-clock', stepText(hass, view.run, 'profilSchrittKurz'), view.run.name];
+    else if (view.lock === 'rooms') [icon, label, name] = ['mdi:lock-outline', t('profilGesperrt'), t('profilRaumwerte')];
+    else if (view.lock === 'active') [icon, label] = ['mdi:lock-outline', t('profilSperreAktivKurz')];
+    else if (view.lock) [icon, label, name] = ['mdi:lock-outline', lockText(hass, view), known ? known.name : t('profilWerteUnbekannt')];
+    const row = slot.querySelector('.current-row') || document.createElement('button');
+    BuschUI.action({ node: row, label: label + ': ' + name, disabled: !end, onClick: () => card.openDialog(view.profiles.length ? profilePickView(card) : profileEditView(card, null, { current: true, defaults: true })) });
+    row.classList.add('current-row');
+    row.setAttribute('data-action', 'profile-row');
+    row.setAttribute('aria-haspopup', 'dialog');
+    const symbol = row.childNodes[0] || quietIcon(icon);
+    symbol.setAttribute('icon', icon);
+    const words = row.querySelector('.settings-words') || textSpan('settings-words', '');
+    if (!words.childNodes.length) {
+        words.append(textSpan('current-label', ''), textSpan('current-name', ''));
+        words.childNodes[0].id = 'profile-status';
+        words.childNodes[0].setAttribute('role', 'status');
+    }
+    words.childNodes[0].textContent = label;
+    words.childNodes[1].textContent = name;
+    const chevron = row.childNodes[2] || quietIcon('mdi:chevron-down');
+    if (end) chevron.setAttribute('icon', end);
+    syncChildren(row, end ? [symbol, words, chevron] : [symbol, words]);
+    const nodes = [row];
+    if (view.status === 'waiting') nodes.push(iconNote('task-hint', 'mdi:information-outline', t('profileWarten')));
+    else if (view.status === 'error' || view.status === 'unreadable') {
+        nodes.push(profileNote('task-note', 'mdi:information-outline', { text: t(view.status === 'unreadable' ? 'profileUnlesbar' : 'profileFehlerHinweis'),
+            button: profileButton(hass, 'erneutLaden', 'profile-reload', () => desk.reload(), { className: 'row-action' }) }));
+    } else if (view.status === 'ready' && !view.profiles.length && !view.admin) nodes.push(iconNote('task-hint', 'mdi:information-outline', t('profileLeerGast')));
+    else if (view.profiles.length) nodes.push(...profileNotes(card, view));
+    return nodes;
+}
+
+// ── Profiles: lists, form, delete ─────────────────────────────────────────
+
+/**
+ * One change of the stored list; the note of a failure stands under `profiles` in settingNotes.
+ * `edit` may throw { conflict } when the profile is no longer the one the user opened.
+ */
+function changeProfiles(card, name, edit, { done, conflict } = {}) {
+    let hit = null;
+    const started = trackWrite(card, 'profiles', {
+        label: name, failKey: 'profilSpeicherFehler',
+        call: () => card.profiles.store.change(edit).catch((error) => {
+            if (error && error.code === 'unreadable') throw new Error(translate(card.hass, 'profileUnlesbar'));
+            if (!error || !error.conflict) throw error;
+            hit = error.conflict;
+        }),
+        done: () => { if (hit) conflict(hit); else if (done) done(); }
+    });
+    if (started || card.hass.connected !== false) return;
+    card.settingNotes.set('profiles', translate(card.hass, 'profilSpeicherFehler', { name, grund: translate(card.hass, 'stufeOffline') }));
+    rerender(card);
+}
+
+const profileFailure = (body, card) => { if (card.settingNotes.get('profiles')) body.appendChild(noteLine(card.settingNotes.get('profiles'), 'error')); };
+
+/** Leaves `view` for the one below it, wherever the dialog stands above it. */
+function leaveView(dialog, view) {
+    const at = dialog.isConnected ? dialog.views.indexOf(view) : -1;
+    if (at > 0) dialog.backTo(dialog.views[at - 1]);
+    else if (at === 0) dialog.close();
+}
+
+/** Icon buttons of a list row; each name carries the profile. */
+function profileTool(hass, profile, action, textKey, icon, disabled, onClick) {
+    const node = BuschUI.action({ label: /\{name\}/.test(translate(hass, textKey)) ? translate(hass, textKey, { name: profile.name }) : translate(hass, textKey) + ': ' + profile.name,
+        icon, variant: 'icon-only', disabled, onClick });
+    node.setAttribute('data-action', action + ':' + profile.id);
+    return node;
+}
+
+function profileArrows(card, profiles, index) {
+    const profile = profiles[index];
+    const move = (step) => changeProfiles(card, profile.name, (list) => {
+        const ids = list.map((p) => p.id), from = ids.indexOf(profile.id);
+        return from < 0 ? null : moveRoom(ids, profile.id, from + step).map((id) => list.find((p) => p.id === id));
+    });
+    return [profileTool(card.hass, profile, 'up', 'nachOben', 'mdi:arrow-up', index === 0, () => move(-1)),
+        profileTool(card.hass, profile, 'down', 'nachUnten', 'mdi:arrow-down', index === profiles.length - 1, () => move(1))];
+}
+
+function editBar(nodes, title) {
+    const bar = document.createElement('div');
+    bar.className = 'edit-bar';
+    if (title) {
+        const heading = document.createElement('div');
+        heading.className = 'bar-title';
+        heading.textContent = title;
+        bar.appendChild(heading);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(...nodes);
+    bar.appendChild(actions);
+    return bar;
+}
+
+/** Wide: order, edit and delete; nothing here changes the robot. */
+function profileManageView(card) {
+    loadSettingTexts(card);
+    card.settingNotes.delete('profiles');
+    return {
+        title: translate(card.hass, 'profileVerwalten'),
+        id: 'profiles',
+        kind: 'editor',
+        watch: () => [],
+        render: (body, hass, dialog) => {
+            const model = card.model(), profiles = card.profiles.store.profiles;
+            body.appendChild(noteLine(translate(hass, 'profileGelten')));
+            profileFailure(body, card);
+            if (!profiles.length) body.appendChild(noteLine(translate(hass, 'profileLeer')));
+            const list = document.createElement('div');
+            list.className = 'settings-list';
+            profiles.forEach((profile, index) => {
+                const row = document.createElement('div');
+                row.className = 'setting profile-row';
+                const text = document.createElement('div');
+                text.className = 'setting-text';
+                text.append(textSpan('setting-name', profile.name), textSpan('setting-status', profileLine(hass, model, profile)));
+                const tools = document.createElement('div');
+                tools.className = 'profile-tools';
+                tools.append(...profileArrows(card, profiles, index),
+                    profileTool(hass, profile, 'edit', 'profilBearbeitenKurz', 'mdi:pencil-outline', false, () => dialog.show(profileEditView(card, profile))),
+                    profileTool(hass, profile, 'delete', 'loeschen', 'mdi:delete-outline', false, () => dialog.show(profileDeleteView(card, profile))));
+                row.append(quietIcon(profileIcon(profile)), text, tools);
+                list.appendChild(row);
+            });
+            body.append(list, editBar([
+                profileButton(hass, 'profilLeeres', 'create-empty', () => dialog.show(profileEditView(card, null))),
+                profileButton(hass, 'profilAusAktuellen', 'create-current', () => dialog.show(profileEditView(card, null, { current: true })), { variant: 'primary', disabled: !currentProfile(model) })
+            ], translate(hass, 'profilAnlegen')));
+        }
+    };
+}
+
+/** Narrow: a tap chooses and closes; the pencil edits, arrows only while sorting, deleting only in the form. */
+function profilePickView(card) {
+    loadSettingTexts(card);
+    card.settingNotes.delete('profiles');
+    let sorting = false;
+    return {
+        title: translate(card.hass, 'profilTitel'),
+        id: 'profile-pick',
+        kind: 'editor',
+        watch: () => [card.opts.entity],
+        render: (body, hass, dialog) => {
+            const model = card.model(), view = card.profiles.view(model);
+            if (!view) return;
+            const { profiles, admin } = view;
+            sorting = sorting && admin && profiles.length > 1;
+            if (sorting) body.appendChild(noteLine(translate(hass, 'profileSortierenHinweis')));
+            else if (view.run || view.lock) {
+                body.appendChild(noteLine(view.run ? stepText(hass, view.run, 'profilSchritt')
+                    : view.lock === 'rooms' ? translate(hass, 'profilRaumwerte') + '. ' + translate(hass, 'profilRaumwerteGrund') : lockText(hass, view)));
+            }
+            profileFailure(body, card);
+            if (!profiles.length) body.appendChild(noteLine(translate(hass, 'profileLeer')));
+            const list = document.createElement('div');
+            list.className = 'pick-list';
+            profiles.forEach((profile, index) => {
+                const row = document.createElement('div');
+                row.className = 'pick-row';
+                const on = !sorting && view.active === profile.id;
+                const words = textSpan('pick-words', '');
+                words.append(textSpan('pick-name', profile.name), textSpan('pick-values', profileLine(hass, model, profile)));
+                let main = document.createElement('div');
+                if (!sorting) {
+                    main = BuschUI.action({ label: profile.name, disabled: !!view.run || !!view.lock, onClick: () => {
+                        dialog.close();
+                        if (!on) card.profiles.apply(profile.id);
+                    } });
+                    main.setAttribute('data-action', 'pick:' + profile.id);
+                    main.setAttribute('aria-pressed', String(on));
+                    main.setAttribute('aria-description', words.childNodes[1].textContent);
+                }
+                main.classList.add('pick-main');
+                main.append(quietIcon(profileIcon(profile)), words);
+                if (on) main.appendChild(quietIcon('mdi:check-circle', 'profile-check'));
+                row.appendChild(main);
+                if (sorting) row.append(...profileArrows(card, profiles, index));
+                else if (admin) row.appendChild(profileTool(hass, profile, 'edit', 'profilBearbeitenKurz', 'mdi:pencil-outline', false, () => dialog.show(profileEditView(card, profile))));
+                list.appendChild(row);
+            });
+            body.appendChild(list);
+            if (!admin) return;
+            const sort = (on) => { sorting = on; dialog.render(); };
+            body.appendChild(editBar(sorting ? [profileButton(hass, 'fertig', 'sort-done', () => sort(false), { variant: 'primary' })] : [
+                ...(profiles.length > 1 ? [profileButton(hass, 'profileSortieren', 'sort', () => sort(true), { className: 'bar-start' })] : []),
+                profileButton(hass, 'profilAnlegen', 'create', () => dialog.show(profileEditView(card, null, { current: true, defaults: true })), { variant: 'primary' })
+            ]));
+        }
+    };
+}
+
+/** Delete asks first and names the profile (R13); `form` is the edit view it was opened from. */
+function profileDeleteView(card, profile, form) {
+    const view = {
+        title: translate(card.hass, 'loeschen') + '?',
+        id: 'profile-delete',
+        kind: 'confirm',
+        watch: () => [],
+        render: (body, hass, dialog) => askBody(body, hass, dialog, {
+            question: translate(hass, 'profilLoeschenFrage', { name: profile.name }), action: translate(hass, 'loeschen'), variant: 'destructive',
+            confirm: () => changeProfiles(card, profile.name, (list) => {
+                const now = list.find((p) => p.id === profile.id);
+                if (now && now.rev !== profile.rev) throw { conflict: 'profilGeaendert' };
+                return now ? list.filter((p) => p !== now) : null;
+            }, {
+                done: () => {
+                    if (form) form.forget();
+                    leaveView(dialog, form || view);
+                },
+                conflict: (key) => {
+                    card.settingNotes.set('profiles', translate(hass, key, { name: profile.name }));
+                    leaveView(dialog, view);
+                }
+            })
+        })
+    };
+    return view;
+}
+
+/** Someone else changed or deleted the profile meanwhile: only an explicit yes replaces that. */
+function profileConflictView(card, name, conflict, save) {
+    return {
+        title: translate(card.hass, 'profilKonfliktTitel'),
+        id: 'profile-conflict',
+        kind: 'confirm',
+        watch: () => [],
+        render: (body, hass, dialog) => askBody(body, hass, dialog, {
+            question: translate(hass, conflict, { name }) + ' ' + translate(hass, conflict === 'profilWeg' ? 'profilKonfliktWeg' : 'profilKonfliktGeaendert'),
+            action: translate(hass, 'profilTrotzdem'), confirm: () => save(dialog, true)
+        })
+    };
+}
+
+/** Options of a form field: what the device lists, else what the integration knows. */
+function profileOptions(model, key, values) {
+    const listed = (name) => { const list = model.attr(name + '_list'); return Array.isArray(list) && list.length ? list : null; };
+    if (key === 'cleangenius') return listed(key) || ['Off', 'Routine cleaning', 'Deep cleaning'];
+    if (key === 'cleaning_mode') return listed(key) || ['Sweeping', 'Mopping', 'Sweeping and mopping', 'Mopping after sweeping'];
+    if (key === 'suction_level') return listed(key) || ['Quiet', 'Standard', 'Strong', 'Turbo'];
+    if (key === 'water_volume') return listed(key) || ['Low', 'Medium', 'High'];
+    if (key === 'cleaning_route') return ['Quick', 'Standard'].concat(mopRoutes(model, values.cleaning_mode) ? MOP_ROUTES : []);
+    return Object.keys(WETNESS);
+}
+
+const mopRoutes = (model, mode) => model.can('cleaning_route_v2') || ['mopping', 'mopping_after_sweeping'].includes(enumName(mode));
+
+/**
+ * Create (`profile` null) or edit. The draft holds every field, also those without effect in the
+ * chosen mode, so switching the mode back brings them back; only what has an effect is stored.
+ */
+function profileEditView(card, profile, { current = false, defaults = false } = {}) {
+    loadSettingTexts(card);
+    card.settingNotes.delete('profiles');
+    const start = card.model(), key = 'profile:' + (profile ? profile.id : 'new');
+    const fill = (values) => {
+        const all = Object.assign(defaultProfile(start), values), own = WATER_KEYS.find((k) => values[k] !== undefined);
+        if (own) for (const k of WATER_KEYS) if (k !== own) delete all[k];
+        return all;
+    };
+    if (!card.drafts.has(key)) {
+        const values = profile || (current && currentProfile(start)) || {};
+        const draft = fill(Object.fromEntries([...PROFILE_KEYS, 'repeats'].filter((k) => values[k] !== undefined).map((k) => [k, values[k]])));
+        Object.assign(draft, { name: profile ? profile.name : '', icon: profile ? profileIcon(profile) : PROFILE_ICONS[0] });
+        card.drafts.set(key, { draft, first: JSON.stringify(draft), rev: profile ? profile.rev : 0, id: profile ? profile.id : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
+    }
+    const { draft, first, rev, id } = card.drafts.get(key);
+    let gone = false, checked = false;
+    const dirty = () => !gone && JSON.stringify(draft) !== first;
+    const cleanName = () => draft.name.trim().slice(0, PROFILE_NAME_MAX).trim();
+    const save = (dialog, force) => {
+        checked = true;
+        const name = cleanName();
+        if (!name) {
+            if (dialog.current === view) dialog.render();
+            else dialog.goBack();
+            return;
+        }
+        changeProfiles(card, name, (list) => {
+            const old = list.find((p) => p.id === id);
+            if (profile && !force && !old) throw { conflict: 'profilWeg' };
+            if (profile && !force && old.rev !== rev) throw { conflict: 'profilGeaendert' };
+            const next = Object.assign({}, old, { id, rev: ((old && Number(old.rev)) || 0) + 1, name, icon: draft.icon });
+            for (const k of PROFILE_KEYS) delete next[k];
+            Object.assign(next, trimProfile(draft));
+            return old ? list.map((p) => (p === old ? next : p)) : [...list, next];
+        }, {
+            done: () => { view.forget(); leaveView(dialog, view); },
+            conflict: (kind) => { if (dialog.isConnected) dialog.show(profileConflictView(card, name, kind, save)); }
+        });
+    };
+    const view = {
+        title: translate(card.hass, profile ? 'profilBearbeiten' : 'profilAnlegen'),
+        id: 'profile-edit',
+        kind: 'editor',
+        // M4: nothing from hass redraws the form; it shows the draft, not the robot.
+        watch: () => [],
+        forget: () => { gone = true; card.drafts.delete(key); },
+        leave: () => { if (!dirty()) card.drafts.delete(key); },
+        guard: (dialog) => {
+            if (!dirty()) return false;
+            dialog.show(dirtyChoice(card, { count: () => 1, save: (d) => save(d), discard: (d) => { view.forget(); leaveView(d, view); } }));
+            return true;
+        },
+        render: (body, hass, dialog) => {
+            const model = card.model(), busy = card.settingWrites.has('profiles');
+            const nameError = () => (checked && !cleanName() ? translate(hass, 'nameFehlt') : '');
+            const set = (values) => { Object.assign(draft, values); dialog.render(); };
+            if (card.settingNotes.get('profiles')) body.appendChild(noteLine(card.settingNotes.get('profiles') + ' ' + translate(hass, 'eingabenBleiben'), 'error'));
+            const input = document.createElement('input');
+            input.setAttribute('type', 'text');
+            input.setAttribute('aria-required', 'true');
+            input.setAttribute('autocomplete', 'off');
+            input.setAttribute('maxlength', String(PROFILE_NAME_MAX));
+            input.value = draft.name;
+            const field = formField('profile_name', translate(hass, 'profilName'), input, nameError());
+            const saveButton = profileButton(hass, busy ? 'speichert' : 'speichern', 'save', () => save(dialog), { variant: 'primary' });
+            const able = () => { saveButton.disabled = busy || (!!profile && !dirty()); };
+            able();
+            input.addEventListener('input', () => {
+                draft.name = input.value;
+                field.update(nameError());
+                able();
+            });
+            body.append(field.wrap, profileIconField(hass, dialog, draft.icon, (icon) => set({ icon })));
+
+            const rows = document.createElement('div');
+            rows.className = 'settings-list';
+            const add = (k, value, options, words, onChange) => rows.appendChild(roomFieldRow(hass, { key: k, label: translate(hass, 'profilFeld_' + k), value, options, state: 'ok', words, disabled: busy, onChange }));
+            const choice = (k, words = '') => {
+                const options = profileOptions(model, k, draft);
+                const now = k === 'wetness_level' ? wetnessWord(model, draft[k]) : draft[k];
+                add(k, options.find((o) => enumName(o) === enumName(now)), options.map((o) => [o, optionLabel(hass, k === 'wetness_level' ? 'mop_pad_humidity' : k, o)]), words,
+                    (v) => {
+                        const next = { [k]: k === 'wetness_level' ? waterValue(model, k, v) : v };
+                        if (k === 'cleaning_mode' && !mopRoutes(model, v) && MOP_ROUTES.some((r) => enumName(r) === enumName(draft.cleaning_route))) next.cleaning_route = 'Standard';
+                        set(next);
+                    });
+            };
+            const has = (k) => settingValue(model, k).source !== null || !!(profile && profile[k] !== undefined);
+            const mode = draft.cleaning_mode, genius = geniusOn(draft.cleangenius);
+            if (has('cleangenius')) choice('cleangenius', genius ? translate(hass, 'profilHinweisGenius') : '');
+            if (!genius) {
+                choice('cleaning_mode', mops(mode) ? (vacuums(mode) ? '' : translate(hass, 'profilHinweisOhneSaugen')) : translate(hass, 'profilHinweisOhneWischen'));
+                if (vacuums(mode) && has('suction_level')) choice('suction_level');
+                const water = WATER_KEYS.find((k) => draft[k] !== undefined);
+                if (mops(mode) && water && has(water)) choice(water);
+                if (has('cleaning_route')) choice('cleaning_route', mopRoutes(model, mode) ? '' : translate(hass, 'profilHinweisRoute'));
+            }
+            add('repeats', String(draft.repeats), ['1', '2', '3'].map((n) => [n, n + '×']), translate(hass, 'profilHinweisDurchgaenge'), (v) => set({ repeats: Number(v) }));
+            body.appendChild(rows);
+            if (defaults) {
+                const actions = document.createElement('div');
+                actions.className = 'actions';
+                actions.appendChild(profileButton(hass, 'profilStandardwerte', 'defaults', () => {
+                    for (const k of PROFILE_KEYS) delete draft[k];
+                    set(defaultProfile(model));
+                }, { className: 'bar-start' }));
+                body.appendChild(actions);
+            }
+            body.appendChild(editBar([
+                ...(profile ? [profileButton(hass, 'loeschen', 'delete', () => dialog.show(profileDeleteView(card, profile, view)), { variant: 'destructive', className: 'bar-start' })] : []),
+                profileButton(hass, 'abbrechen', 'cancel', () => dialog.goBack()),
+                saveButton
+            ]));
+        }
+    };
+    return view;
+}
+
+/** Twelve fixed symbols as one radio group: HA's own icon picker is not guaranteed to be loaded here. */
+function profileIconField(hass, dialog, chosen, onChange) {
+    const field = document.createElement('div');
+    field.className = 'field';
+    const caption = textSpan('', translate(hass, 'profilSymbol'));
+    caption.id = 'profile-icon-label';
+    const grid = document.createElement('div');
+    grid.className = 'icon-grid';
+    grid.setAttribute('role', 'radiogroup');
+    grid.setAttribute('aria-labelledby', caption.id);
+    PROFILE_ICONS.forEach((icon, index) => {
+        const on = icon === chosen || (index === 0 && !PROFILE_ICONS.includes(chosen));
+        const node = BuschUI.action({ label: translate(hass, 'profilSymbol_' + icon.slice(4).replace(/-/g, '_')), icon, variant: 'quiet', onClick: () => onChange(icon) });
+        node.setAttribute('role', 'radio');
+        node.setAttribute('aria-checked', String(on));
+        node.setAttribute('data-action', 'icon:' + icon);
+        node.tabIndex = on ? 0 : -1;
+        node.addEventListener('keydown', (event) => {
+            const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+            if (!step) return;
+            event.preventDefault();
+            const next = PROFILE_ICONS[(index + step + PROFILE_ICONS.length) % PROFILE_ICONS.length];
+            onChange(next);
+            const target = dialog.shadowRoot.querySelector('[data-action="icon:' + next + '"]');
+            if (target) target.focus();
+        });
+        if (on) node.appendChild(quietIcon('mdi:check-circle', 'profile-check'));
+        grid.appendChild(node);
+    });
+    field.append(caption, grid);
+    return field;
+}
+
+// ---------------------------------------------------------------------------
 // SECTION: Station
 // Station (dock): actions, dock menu, station view with tabs (DOCK-01…06)
 // ---------------------------------------------------------------------------
@@ -8018,29 +9147,36 @@ function shortcutRenameView(card, entry) {
     };
 }
 
+/** Body of a question view: the question, Cancel (one view back) and the named action. */
+function askBody(body, hass, dialog, { question, action, variant = 'primary', confirm }) {
+    body.appendChild(noteLine(question));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const cancel = BuschUI.action({ label: translate(hass, 'abbrechen'), text: translate(hass, 'abbrechen'), onClick: () => dialog.goBack() });
+    cancel.setAttribute('data-action', 'cancel');
+    const go = BuschUI.action({ label: action, text: action, variant, onClick: confirm });
+    go.setAttribute('data-action', 'confirm');
+    actions.append(cancel, go);
+    body.appendChild(actions);
+}
+
 /** Delete asks first and names the shortcut (R13). */
 function shortcutDeleteView(card, entry) {
     return {
         title: translate(card.hass, 'loeschen') + '?',
         id: 'shortcut-delete',
         kind: 'confirm',
-        render: (body, hass, dialog) => {
-            body.appendChild(noteLine(translate(hass, 'frageShortcutLoeschen', { name: entry.name })));
-            const actions = document.createElement('div');
-            actions.className = 'actions';
-            const cancel = BuschUI.action({ label: translate(hass, 'abbrechen'), text: translate(hass, 'abbrechen'), onClick: () => dialog.goBack() });
-            cancel.setAttribute('data-action', 'cancel');
-            const go = BuschUI.action({ label: translate(hass, 'loeschen'), text: translate(hass, 'loeschen'), variant: 'primary', onClick: () => {
+        render: (body, hass, dialog) => askBody(body, hass, dialog, {
+            question: translate(hass, 'frageShortcutLoeschen', { name: entry.name }),
+            action: translate(hass, 'loeschen'),
+            confirm: () => {
                 trackWrite(card, 'delete:' + entry.id, {
                     label: entry.name,
                     call: () => callDevice(card.hass, 'dreame_vacuum', 'vacuum_delete_shortcut', { entity_id: card.opts.entity, shortcut_id: entry.id })
                 });
                 dialog.goBack();
-            } });
-            go.setAttribute('data-action', 'confirm');
-            actions.append(cancel, go);
-            body.appendChild(actions);
-        }
+            }
+        })
     };
 }
 
@@ -10423,7 +11559,7 @@ ha-card {
 :host .task-area > .settings-row:not(:first-child) {
     margin-top: var(--ha-space-2, 8px);
 }
-/* Settings summary: mode · suction · wetness, opens the cleaning settings (SET-01). */
+/* Opens the cleaning settings (SET-01). */
 .settings-row {
     display: flex;
     align-items: center;
@@ -10447,16 +11583,146 @@ ha-card {
     min-width: 0;
 }
 .settings-title {
-    color: var(--secondary-text-color, #727272);
-    font-size: var(--ha-font-size-xs, 12px);
+    flex: 1;
+    color: var(--primary-text-color, #212121);
+    font-size: var(--ha-font-size-m, 14px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
 }
-.settings-summary {
-    font-size: var(--ha-font-size-s, 13px);
+/* Cleaning profiles: tiles when wide, one row when narrow; a group of its own like the settings row (M16). */
+:host .task-area > .profiles:not(:first-child) {
+    margin-top: var(--ha-space-2, 8px);
+}
+:host .task-area > .task-head + .profiles {
+    margin-top: 0;
+}
+:host(:not([data-width=wide])) .task-area > .profiles {
+    margin-bottom: var(--ha-space-2, 8px);
+}
+.profiles {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ha-space-2, 8px);
+    min-width: 0;
+}
+.profiles .rooms-head {
+    min-height: 44px;
+}
+.profile-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ha-space-2, 8px);
+}
+.profile {
+    display: flex;
+    align-items: center;
+    gap: var(--ha-space-2, 8px);
+    min-width: 0;
+    min-height: 48px;
+    padding: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+    text-align: start;
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--divider-color, #e0e0e0);
+}
+.profile > ha-icon {
+    flex: none;
+    --mdc-icon-size: 20px;
+}
+.profile > .profile-check {
+    --mdc-icon-size: 18px;
+}
+.profile-name {
+    flex: 1;
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
     overflow-wrap: anywhere;
+    hyphens: auto;
+    font-size: var(--ha-font-size-m, 14px);
+    line-height: 1.25;
+}
+.profile[aria-pressed=true] {
+    background: var(--secondary-background-color, #e5e5e5);
+    font-weight: var(--ha-font-weight-medium, 500);
+    box-shadow: inset 0 0 0 2px var(--primary-text-color, #212121);
+}
+.profile[aria-pressed=true]:disabled {
+    opacity: 1;
+}
+.profile-error {
+    align-items: flex-start;
+    padding: var(--ha-space-2, 8px);
+}
+.profile-error > span {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+.profile-error.rooms-lock {
+    align-items: center;
+    padding: 0;
+}
+.profile-error.rooms-lock > span {
+    flex: 1;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--ha-space-2, 8px);
+}
+.rooms-lock > span > span {
+    flex: 1;
+    min-width: 0;
+}
+.rooms-lock .row-action {
+    flex: none;
+    margin-top: 0;
+}
+.row-action {
+    margin-top: var(--ha-space-1, 4px);
+    background: var(--ha-card-background, var(--card-background-color, #ffffff));
+    border: 1px solid var(--secondary-text-color, #727272);
+}
+.profiles .busch-state {
+    padding: 0;
+    gap: var(--ha-space-1, 4px);
+}
+.current-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ha-space-3, 12px);
+    width: 100%;
+    min-height: 56px;
+    text-align: start;
+    background: var(--secondary-background-color, #e5e5e5);
+    box-shadow: inset 0 0 0 1px var(--divider-color, #e0e0e0);
+}
+.current-row:disabled {
+    opacity: 1;
+    background: transparent;
+}
+.current-row > ha-icon {
+    flex: none;
+    --mdc-icon-size: 24px;
+}
+.current-label,
+.current-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.current-label {
+    font-size: var(--ha-font-size-s, 12px);
+    white-space: normal;
+}
+.current-name {
+    font-size: var(--ha-font-size-l, 16px);
+    font-weight: var(--ha-font-weight-medium, 500);
 }
 /* Context part: room list (Gesamt) and room choice (Raum) with the chips of the map (R08/R15). */
 .rooms-head {
@@ -11275,6 +12541,119 @@ const DIALOG_STYLES = BuschUI.cardStyles + MAP_STYLES + `
     font-weight: var(--ha-font-weight-medium, 500);
     color: var(--secondary-text-color, #727272);
 }
+/* Cleaning profiles: list, picker and form. */
+.profile-row > ha-icon,
+.pick-main > ha-icon {
+    flex: none;
+}
+.profile-row .setting-text {
+    flex: 1 1 13em;
+}
+.profile-tools {
+    display: flex;
+    margin-inline-start: auto;
+}
+.bar-title {
+    font-weight: var(--ha-font-weight-medium, 500);
+}
+.actions .bar-start {
+    margin-inline-end: auto;
+}
+.icon-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(44px, 1fr));
+    gap: var(--ha-space-2, 8px);
+}
+@media (max-width: 359.98px) {
+    .icon-grid { grid-template-columns: repeat(4, minmax(44px, 1fr)); }
+    .sheet[data-view=profile-edit] .edit-bar .busch-ui-action { padding-inline: var(--ha-space-2, 8px); }
+}
+.icon-grid .busch-ui-action {
+    position: relative;
+    box-shadow: inset 0 0 0 1px var(--divider-color, #e0e0e0);
+}
+.icon-grid [aria-checked=true] {
+    background: var(--secondary-background-color, #e5e5e5);
+    box-shadow: inset 0 0 0 2px var(--primary-text-color, #212121);
+}
+.icon-grid .profile-check {
+    position: absolute;
+    top: 3px;
+    inset-inline-end: 3px;
+    --mdc-icon-size: 14px;
+}
+.sheet[data-view=profiles] .settings-list > :last-child,
+.sheet[data-view=profile-edit] .settings-list > :last-child {
+    border-bottom: 0;
+}
+.sheet[data-view=profile-edit] .setting-text {
+    flex: 1 1 6.5em;
+}
+.sheet[data-view=profile-edit] .setting-select {
+    flex: 0 1 15em;
+}
+@media (max-width: 359.98px) {
+    .sheet[data-view=profile-edit] .setting-select { flex: 1 1 100%; }
+}
+.pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ha-space-2, 8px);
+}
+.pick-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ha-space-1, 4px);
+    min-width: 0;
+}
+.pick-main {
+    display: flex;
+    align-items: center;
+    gap: var(--ha-space-3, 12px);
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 56px;
+    box-sizing: border-box;
+    padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
+    text-align: start;
+}
+button.pick-main {
+    border-radius: var(--ha-card-border-radius, 12px);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--divider-color, #e0e0e0);
+}
+.pick-main[aria-pressed=true] {
+    background: var(--secondary-background-color, #e5e5e5);
+    box-shadow: inset 0 0 0 2px var(--primary-text-color, #212121);
+}
+.pick-main > .profile-check {
+    --mdc-icon-size: 20px;
+}
+.pick-words {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+}
+.pick-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-weight: var(--ha-font-weight-medium, 500);
+}
+.pick-values {
+    font-size: var(--ha-font-size-s, 12px);
+    overflow-wrap: anywhere;
+}
+/* Full screen: the bar stands at the bottom also under a short list. */
+@media (max-width: 449.98px), (max-height: 499.98px) {
+    .sheet[data-view=profiles], .sheet[data-view=profile-edit], .sheet[data-view=profile-pick] { display: flex; flex-direction: column; }
+    .sheet[data-view=profiles] > .body, .sheet[data-view=profile-edit] > .body, .sheet[data-view=profile-pick] > .body { flex: 1 0 auto; display: flex; flex-direction: column; }
+    .sheet[data-view=profiles] .edit-bar, .sheet[data-view=profile-edit] .edit-bar, .sheet[data-view=profile-pick] .edit-bar { margin-top: auto; }
+    .sheet[data-view=profile-pick] .pick-list { padding-bottom: var(--ha-space-3, 12px); }
+}
 .floor-preview {
     flex: none;
     width: 56px;
@@ -12046,6 +13425,12 @@ class BuschVacuumDialog extends HTMLElement {
         return this._gesture || this._composing || field;
     }
 
+    /** A redraw from outside hass (profile storage): held like one from hass (M4). */
+    refresh() {
+        if (this._holding()) this._deferred = true;
+        else this.render();
+    }
+
     _focusFirst() {
         if (!this._sheet || !this.isConnected) return;
         ((LAST_INPUT === 'key' && this._focusable()[0]) || this._sheet).focus();
@@ -12145,6 +13530,10 @@ class BuschVacuumCard extends HTMLElement {
         this._mapSessions = new Set(); // map-editor: sessions of the maps view, fed like _editSession
         this._mapEdit = null; // map-editor: the open edit mode (MapEditor), lifts the map lock
         this._editSession = null;
+        this._profiles = new ProfileDesk(this); // cleaning profiles: storage, recognition, running sequence
+        this._shownError = null; // the refused run whose note was brought into view
+        this._pointersDown = new Set();
+        this.shadowRoot.addEventListener('pointerdown', (event) => this._holdPointer(event));
         // M17: a tab coming back to the front fetches the newest map frame once.
         this._onVisibility = () => { if (this._map && !document.hidden) this._map.resume(); };
     }
@@ -12168,6 +13557,7 @@ class BuschVacuumCard extends HTMLElement {
         document.removeEventListener('visibilitychange', this._onVisibility);
         if (this._dialog && this._dialog.isConnected) this._dialog.dismiss();
         this._endPending();
+        this._profiles.reset();
         clearTimeout(this._lockTimer);
         this._lockTimer = null;
         for (const key of [...this._settingWrites.keys()]) settleWrite(this, key);
@@ -12305,7 +13695,7 @@ class BuschVacuumCard extends HTMLElement {
         // M18: the connection state redraws too; on its return open writes and the map are checked again.
         const online = !hass || hass.connected !== false;
         const back = online && this._online === false;
-        const unchanged = snapshotUnchanged(this._seen, hass) && (!hass || hass.entities === this._relatedFrom) && online === this._online;
+        const unchanged = snapshotUnchanged(this._seen, hass) && (!hass || !this._hass || hass.connection === this._hass.connection) && (!hass || hass.entities === this._relatedFrom) && online === this._online;
         this._online = online;
         this._hass = hass;
         if (back) this._reconnected();
@@ -12337,6 +13727,11 @@ class BuschVacuumCard extends HTMLElement {
     /** M9: form → unsaved input (R10). */
     get drafts() {
         return this._drafts;
+    }
+
+    /** M9: the cleaning profiles (ProfileDesk). */
+    get profiles() {
+        return this._profiles;
     }
 
     /** M9: setting key → write waiting for the device. */
@@ -12510,6 +13905,7 @@ class BuschVacuumCard extends HTMLElement {
             this._settingNotes.delete(key);
         }
         if (this._map) this._map.retryNow();
+        if (this._profiles.store.status === 'error') this._profiles.reload();
         rerender(this);
     }
 
@@ -12584,6 +13980,9 @@ class BuschVacuumCard extends HTMLElement {
             this._messages.className = 'messages';
             this._taskArea = document.createElement('div');
             this._taskArea.className = 'task-area';
+            this._profiles.reset();
+            this._profileSlot = null;
+            this._settingsRow = null;
             this._mapSlot = document.createElement('div');
             this._mapSlot.className = 'map-slot';
             this._mapSlot.hidden = true;
@@ -12721,6 +14120,7 @@ class BuschVacuumCard extends HTMLElement {
         this._renderStationHint(hass, model);
         this._renderHistoryPreview(hass, model);
         const task = this._chosenTask(model);
+        this._profiles.onHass(model, active);
         const ready = this._renderTasks(hass, model, active, task);
         this._syncTaskMap(model, active, task);
 
@@ -12745,7 +14145,7 @@ class BuschVacuumCard extends HTMLElement {
             words.className = 'ctl-text';
             words.textContent = shown;
             if (!old) button.appendChild(words);
-            if (blocked) button.setAttribute('aria-describedby', offline ? 'offline-hint' : robotGone ? 'robot-offline' : 'task-hint');
+            if (blocked) button.setAttribute('aria-describedby', offline ? 'offline-hint' : robotGone ? 'robot-offline' : ready.by || 'task-hint');
             else button.removeAttribute('aria-describedby');
             button.classList.add('ctl');
             button.setAttribute('data-action', name);
@@ -12772,6 +14172,45 @@ class BuschVacuumCard extends HTMLElement {
             this._fitControls();
         }
         this._fitHistory();
+        this._revealError();
+    }
+
+    /** M4: which fingers lie on the card. A touch pan ends its pointer early (pointercancel): only touchend says it is over. */
+    _holdPointer(event) {
+        const down = this._pointersDown;
+        const first = !down.size;
+        down.add(event.pointerId);
+        if (!first) return;
+        const types = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'];
+        const release = (e) => {
+            if (e.type === 'pointercancel' && e.pointerType !== 'mouse') return;
+            if (e.type.startsWith('pointer')) down.delete(e.pointerId);
+            else if (!e.touches.length) down.clear();
+            if (down.size) return;
+            for (const type of types) document.removeEventListener(type, release, true);
+            this._revealError();
+        };
+        for (const type of types) document.addEventListener(type, release, true);
+    }
+
+    /**
+     * Brings the note of a refused run into view, once per run and not under a finger. Moves only the
+     * scroll area of the card (task part when wide, sheet when narrow); without one the page stays.
+     */
+    _revealError() {
+        const error = this._profiles.error;
+        if (error === this._shownError || this._pointersDown.size) return;
+        this._shownError = error;
+        const note = error && this._profileSlot && this._profileSlot.querySelector('.task-error');
+        if (!note) return;
+        const wide = this.getAttribute('data-width') === 'wide', area = wide ? this._taskArea : this._panelNode;
+        const box = note.getBoundingClientRect(), view = area.getBoundingClientRect();
+        // Narrow: the sticky bar and its fade (16 px) cover the end of the sheet.
+        const end = wide ? view.bottom : this._controls.getBoundingClientRect().top - 16;
+        const top = Math.min(box.bottom - end, box.top - view.top);
+        if (top <= 0) return;
+        const still = this._hidden('animations') || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+        area.scrollBy({ top, behavior: still ? 'auto' : 'smooth' });
     }
 
     /** M2: measured, not guessed: the bar wraps (data-wrap) only when its words do not fit in one row. */
@@ -12909,7 +14348,8 @@ class BuschVacuumCard extends HTMLElement {
     _renderTasks(hass, model, active, task) {
         // map-backup: while the map is restored, no task type is chosen or started (spec Sicherheitsrahmen 4).
         const restoring = recoveryStatus(model.attr('map_recovery_status')) === 'running';
-        const ready = active ? { ok: true, reason: null } : restoring ? { ok: false, reason: 'aufgabeSperreWiederherstellung' } : taskReady(model, task, this._selection, this._taskMap());
+        const ready = active ? { ok: true, reason: null } : restoring ? { ok: false, reason: 'aufgabeSperreWiederherstellung' }
+            : this._profiles.run ? { ok: false, reason: 'profilLaeuft', by: 'profile-status' } : taskReady(model, task, this._selection, this._taskMap());
         if (this._hidden('task_type')) {
             // The chips stay: they are the keyboard and touch way to the rooms (R15/R22).
             this._setChipLimit(null);
@@ -12948,35 +14388,28 @@ class BuschVacuumCard extends HTMLElement {
             head.appendChild(group);
         }
         // SET-01: not while a scheduled, shortcut or CleanGenius task runs (their settings are fixed).
-        // #1002: the settings summary row closes the panel's task part (built here, placed last below).
+        // #1002: the settings row closes the panel's task part (built here, placed last below).
         let settingsRow = null;
         if (model.can('settings') && !(active && ['scheduled_clean', 'shortcut_task', 'cleangenius_cleaning'].some((k) => model.attr(k) === true))) {
-            const summary = this._settingsSummary(hass, model);
-            const name = translate(hass, 'reinigungseinstellungen');
-            settingsRow = BuschUI.action({ label: summary ? name + ': ' + summary : name, onClick: () => this._openDialog(cleanSettingsView(this)) });
-            settingsRow.classList.add('settings-row');
-            settingsRow.setAttribute('data-action', 'clean-settings');
-            settingsRow.setAttribute('aria-haspopup', 'dialog');
-            const symbol = BuschUI.ha.icon('mdi:tune-variant');
-            symbol.setAttribute('aria-hidden', 'true');
-            const words = document.createElement('span');
-            words.className = 'settings-words';
-            const title = document.createElement('span');
-            title.className = 'settings-title';
-            title.textContent = translate(hass, 'einstellungen');
-            const line = document.createElement('span');
-            line.className = 'settings-summary';
-            line.textContent = summary;
-            line.hidden = !summary;
-            words.append(title, line);
-            const chevron = BuschUI.ha.icon('mdi:chevron-right');
-            chevron.setAttribute('aria-hidden', 'true');
-            settingsRow.append(symbol, words, chevron);
-            // Option names in the integration's words (R26), loaded once; the row redraws when they arrive.
-            loadSettingTexts(this);
-            if (this._settingTexts && !this._summaryTexts) this._summaryTexts = this._settingTexts.then((ok) => { if (ok === false) this._summaryTexts = null; else this._update(); });
+            settingsRow = this._settingsRow || document.createElement('button');
+            BuschUI.action({ node: settingsRow, label: translate(hass, 'reinigungseinstellungen'), disabled: !!this._profiles.run, onClick: () => this._openDialog(cleanSettingsView(this)) });
+            if (!this._settingsRow) {
+                settingsRow.classList.add('settings-row');
+                settingsRow.setAttribute('data-action', 'clean-settings');
+                settingsRow.setAttribute('aria-haspopup', 'dialog');
+                settingsRow.append(quietIcon('mdi:tune-variant'), textSpan('settings-title', ''), quietIcon('mdi:chevron-right'));
+                this._settingsRow = settingsRow;
+            }
+            settingsRow.querySelector('.settings-title').textContent = translate(hass, 'einstellungen');
+            if (this._profiles.run) settingsRow.setAttribute('aria-describedby', 'profile-status');
+            else settingsRow.removeAttribute('aria-describedby');
         }
+        // Option names in the integration's words (R26): ready before a profile or a settings view names one.
+        loadSettingTexts(this);
+        const wide = this.getAttribute('data-width') === 'wide';
+        const profiles = this._renderProfiles(hass, model, wide);
         if (head.childNodes.length) nodes.push(head);
+        if (profiles && !wide) nodes.push(profiles);
         if (active) {
             const [key, icon] = model.attr('scheduled_clean') ? ['aufgabeGeplant', 'mdi:calendar-clock']
                 : model.attr('shortcut_task') ? ['aufgabeShortcut', 'mdi:star-four-points-outline']
@@ -13008,18 +14441,19 @@ class BuschVacuumCard extends HTMLElement {
                 note.setAttribute('data-note', 'cleangenius');
                 nodes.push(note);
             }
-            if (!ready.ok) nodes.push(this._note('task-hint', 'mdi:information-outline', translate(hass, ready.reason, { min: this._zoneMinText() })));
+            if (!ready.ok && !ready.by) nodes.push(this._note('task-hint', 'mdi:information-outline', translate(hass, ready.reason, { min: this._zoneMinText() })));
             if (this._taskError) {
                 const error = this._note('task-error', 'mdi:alert-circle-outline', this._taskError);
                 error.setAttribute('role', 'alert');
                 nodes.push(error);
             }
         }
+        if (profiles && wide) nodes.push(profiles);
         if (settingsRow) nodes.push(settingsRow);
         const root = this.shadowRoot;
         const focused = root.activeElement && root.activeElement.getAttribute ? root.activeElement.getAttribute('data-action') : null;
         const focusedRoom = root.activeElement && root.activeElement.getAttribute ? root.activeElement.getAttribute('data-room') : null;
-        this._taskArea.replaceChildren(...nodes);
+        syncChildren(this._taskArea, nodes);
         // The chip slot moved with the redraw: a focused chip gets its focus back (R03).
         const chipAgain = focusedRoom && this._chipSlot.querySelector('[data-room="' + focusedRoom + '"]');
         if (chipAgain) chipAgain.focus();
@@ -13028,6 +14462,30 @@ class BuschVacuumCard extends HTMLElement {
         const again = focused && (this._taskArea.querySelector('[data-action="' + focused + '"]') || (this._gotoBubble && this._gotoBubble.querySelector('[data-action="' + focused + '"]')));
         if (again && !again.disabled) again.focus();
         return ready;
+    }
+
+    /** The profile block: tiles when wide, one row when narrow; redrawn only when something shown changes (M4). */
+    _renderProfiles(hass, model, wide) {
+        const view = this._profiles.view(model);
+        if (!view) return null;
+        const slot = this._profileSlot || (this._profileSlot = document.createElement('section'));
+        const drawn = JSON.stringify([wide, hass.language, hass.locale && hass.locale.language, view]);
+        if (this._profilesDrawn === drawn && slot.childNodes.length) return slot;
+        this._profilesDrawn = drawn;
+        slot.className = 'profiles';
+        slot.setAttribute('aria-label', translate(hass, 'profilTitel'));
+        if (slot.getAttribute('data-wide') !== String(wide)) slot.replaceChildren();
+        slot.setAttribute('data-wide', String(wide));
+        const held = slot.contains(this.shadowRoot.activeElement) ? this.shadowRoot.activeElement : null;
+        syncChildren(slot, (wide ? profileTiles : profileRow)(this, view, slot));
+        if (held && (held.disabled || !slot.contains(held))) {
+            // The focused button went with its note: the keyboard stays in the block.
+            const next = Array.from(slot.querySelectorAll('button')).filter((node) => !node.disabled);
+            const same = next.find((node) => node.getAttribute('data-action') === held.getAttribute('data-action') && held.hasAttribute('data-action'));
+            const target = same || next.find((node) => node.getAttribute('aria-busy') === 'true') || next[0];
+            if (target) target.focus();
+        }
+        return slot;
     }
 
     _chooseTask(name, quiet) {
@@ -13861,7 +15319,7 @@ class BuschVacuumCard extends HTMLElement {
 
     /** Start of the chosen task: exactly one service (spec table), optimistic, one call per tap (R11). */
     _startTask(real) {
-        if (this._pending || (this._hass && this._hass.connected === false)) return;
+        if (this._pending || this._profiles.run || (this._hass && this._hass.connected === false)) return;
         const model = this._model();
         const task = this._chosenTask(model);
         if (!taskReady(model, task, this._selection, this._taskMap()).ok) return;
@@ -13911,14 +15369,8 @@ class BuschVacuumCard extends HTMLElement {
     }
 
     _note(className, icon, text) {
-        const node = document.createElement('div');
-        node.className = className;
-        if (className === 'task-hint') node.id = 'task-hint';
-        const symbol = BuschUI.ha.icon(icon);
-        symbol.setAttribute('aria-hidden', 'true');
-        const span = document.createElement('span');
-        span.textContent = text;
-        node.append(symbol, span);
+        const node = iconNote(className, icon, text);
+        if (className === 'task-hint') node.id = 'task-hint'; // the reason of the locked start button
         return node;
     }
 
@@ -14061,19 +15513,6 @@ class BuschVacuumCard extends HTMLElement {
         chevron.setAttribute('aria-hidden', 'true');
         bar.append(symbol, words, chevron);
         this._stationSlot.replaceChildren(bar);
-    }
-
-    /** #1002: cleaning mode · suction · wetness of the device, the summary row's text. */
-    _settingsSummary(hass, model) {
-        const parts = [];
-        const wet = ['wetness_level', 'mop_pad_humidity'].find((key) => SETTINGS[key] && settingState(this, model, key).present);
-        for (const key of ['cleaning_mode', 'suction_level', wet]) {
-            if (!key || !SETTINGS[key]) continue;
-            const s = settingState(this, model, key);
-            if (!s.present || !s.known) continue;
-            parts.push(s.def.control === 'select' ? optionLabel(hass, key, s.value) : s.label + ' ' + s.value);
-        }
-        return parts.join(' · ');
     }
 
     /** M5: one call per tap until the service answers; a failure stands in the messages (R12). */

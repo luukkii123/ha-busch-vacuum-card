@@ -96,7 +96,7 @@ test('Karte, Editor und Picker-Eintrag sind registriert', () => {
   assert.equal(eintrag.preview, false);
   assert.match(eintrag.name, /Saugroboter/, 'Name deutsch bei deutschem Browser');
   assert.ok(eintrag.description.endsWith('.'));
-  assert.equal(u.registry.get('busch-vacuum-card').__internals.version, '0.5.7');
+  assert.equal(u.registry.get('busch-vacuum-card').__internals.version, '0.6.0');
 });
 
 test('Picker-Eintrag englisch bei englischem Browser', () => {
@@ -162,11 +162,11 @@ test('M37 Kartengröße nach Layout: mit Karte 9, ohne Karte 4, Panel 1; Raster 
   assert.equal(panel.getGridOptions().min_rows, 1, 'Panel: kleinste Kachel, HA zeigt die Karte ohnehin ganzseitig');
 });
 
-test('M40 Texttabellen ohne Kollision: addTexts mischt alle sechs, ein doppelter Schlüssel wirft', () => {
+test('M40 Texttabellen ohne Kollision: addTexts mischt alle sieben, ein doppelter Schlüssel wirft', () => {
   const fs = require('node:fs');
   const quelle = fs.readFileSync(require('node:path').join(__dirname, '..', 'dist', 'busch-vacuum-card.js'), 'utf8');
   assert.equal((quelle.match(/Object\.assign\(TEXTE_BUSCH_VACUUM_CARD/g) || []).length, 0, 'kein stilles Object.assign ins Wörterbuch');
-  const tabellen = ['EDIT_TEXTS', 'BACKUP_TEXTS', 'BACKUP_VIEW_TEXTS', 'BACKUP_NOW_TEXTS', 'RESTORE_TEXTS', 'BACKUP_FILE_TEXTS'];
+  const tabellen = ['PROFILE_TEXTS', 'EDIT_TEXTS', 'BACKUP_TEXTS', 'BACKUP_VIEW_TEXTS', 'BACKUP_NOW_TEXTS', 'RESTORE_TEXTS', 'BACKUP_FILE_TEXTS'];
   for (const name of tabellen) assert.ok(quelle.includes(`addTexts('${name}', ${name});`), name + ' über addTexts');
   const T = neueUmgebung().registry.get('busch-vacuum-card').__internals.TEXTE;
   assert.equal(T.de.texte.rueckgaengig, 'Rückgängig');

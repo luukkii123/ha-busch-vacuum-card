@@ -95,6 +95,7 @@ function neueUmgebung({ uhr, sprache = 'de', quelle } = {}) {
     getClientRects() { return [1]; }
     getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100 }; }
     composedPath() { return []; }
+    contains(node) { return this.all().includes(node); }
     all() { return [this, ...this.childNodes.flatMap((c) => c.all())]; }
     _passt(sel) {
       sel = sel.trim();
@@ -188,6 +189,34 @@ function uebersetzungDe() {
 }
 
 /**
+ * HA-Verbindung mit den drei Befehlen des gemeinsamen Frontend-Speichers
+ * (frontend/storage.py): EIN Wert, mehrere Abos. `wert` ist der gespeicherte
+ * Stand, `befehle` jede Nachricht, `fehler[type]` lässt einen Befehl scheitern.
+ */
+function neueVerbindung(wert = null) {
+  const klon = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+  const v = { wert, abos: new Set(), befehle: [], fehler: {} };
+  const pruefe = (msg) => { v.befehle.push(klon(msg)); if (v.fehler[msg.type]) throw v.fehler[msg.type]; };
+  v.melde = () => { for (const abo of [...v.abos]) abo.cb({ value: klon(v.wert) }); };
+  /** Ein anderes Gerät schreibt. */
+  v.fremd = (neu) => { v.wert = klon(neu); v.melde(); };
+  v.subscribeMessage = async (cb, msg) => {
+    pruefe(msg);
+    const abo = { cb, key: msg.key };
+    v.abos.add(abo);
+    cb({ value: klon(v.wert) });
+    return async () => { v.abos.delete(abo); };
+  };
+  v.sendMessagePromise = async (msg) => {
+    pruefe(msg);
+    if (msg.type === 'frontend/get_system_data') return { value: klon(v.wert) };
+    if (msg.type === 'frontend/set_system_data') { v.wert = klon(msg.value); v.melde(); return null; }
+    throw { code: 'unknown_command', message: 'Unknown command.' };
+  };
+  return v;
+}
+
+/**
  * `states` (und optional `entities`/`services`) wie in HA. `rufe` sammelt jeden
  * callService-Aufruf; `antwort` bestimmt, was callService zurückgibt (Vorgabe:
  * offenes Versprechen wie ein langsamer Roboter).
@@ -195,12 +224,12 @@ function uebersetzungDe() {
  * (id → Text) oder '' für unbekannte Schlüssel; `{}` = HA ohne geladene Integrationstexte.
  * `loadBackendTranslation` löst dann sofort auf und zählt in `haus.uebersetzungGeladen`.
  */
-function neuesHaus({ states, entities = {}, services = {}, devices, sprache = 'de', user = { id: 'nutzer', name: 'Testnutzer', is_admin: true, is_owner: false }, basis = null, uebersetzung } = {}) {
+function neuesHaus({ states, entities = {}, services = {}, devices, sprache = 'de', user = { id: 'nutzer', name: 'Testnutzer', is_admin: true, is_owner: false }, basis = null, uebersetzung, verbindung = null } = {}) {
   states = Object.assign({ 'vacuum.robo': einfacherSauger() }, states);
   for (let i = 0; i < 50; i++) states['sensor.fremd_' + i] = { entity_id: 'sensor.fremd_' + i, state: String(i), attributes: {} };
   // `zusatz` sammelt je Aufruf die Argumente nach `data` (target, notifyOnError, …), M5.
   // `user` wie hass.user (M8); Vorgabe Admin, damit alle bisherigen Fälle unverändert gelten.
-  const haus = { rufe: [], zusatz: [], antwort: () => new Promise(() => {}), sprache, entities, services, devices, user, basis, uebersetzung, uebersetzungGeladen: [] };
+  const haus = { rufe: [], zusatz: [], antwort: () => new Promise(() => {}), sprache, entities, services, devices, user, basis, uebersetzung, uebersetzungGeladen: [], verbindung };
   const texte = () => (haus.uebersetzung ? {
     localize: (id) => (Object.hasOwn(haus.uebersetzung, id) ? haus.uebersetzung[id] : ''),
     loadBackendTranslation: (kategorie, integration) => { haus.uebersetzungGeladen.push([kategorie, integration]); return Promise.resolve(); },
@@ -212,6 +241,8 @@ function neuesHaus({ states, entities = {}, services = {}, devices, sprache = 'd
     formatEntityState: (s, zustand = s.state) => (ZUSTAND[zustand] || zustand) + (s.attributes.unit_of_measurement ? ' ' + s.attributes.unit_of_measurement : ''),
     callService: (domain, service, data, ...rest) => { haus.rufe.push({ domain, service, data }); haus.zusatz.push(rest); return haus.antwort(domain, service, data); },
     // `basis` (M29): hass.hassUrl wie im Frontend; Vorgabe ohne, dann bleiben Pfade relativ wie bisher.
+    // Vorgabe ohne `connection`: die Karte läuft dann ohne Profile wie bisher.
+    ...(haus.verbindung ? { connection: haus.verbindung } : {}),
     ...(haus.basis ? { hassUrl: (pfad = '') => (/^https?:\/\//i.test(pfad) ? pfad : haus.basis + pfad) } : {}),
   }, texte());
   haus.states = states;
@@ -263,4 +294,4 @@ function verlaufsAbruf(umgebung, antwort = () => ({ status: 404 })) {
 /** Alle Mikrotasks (Promise-Ketten) abarbeiten. */
 const mikro = () => new Promise((r) => setImmediate(r));
 
-module.exports = { neueUhr, neueUmgebung, neuesHaus, hausAus, neueKarte, einfacherSauger, mikro, verlaufsAbruf, uebersetzungDe };
+module.exports = { neueVerbindung, neueUhr, neueUmgebung, neuesHaus, hausAus, neueKarte, einfacherSauger, mikro, verlaufsAbruf, uebersetzungDe };

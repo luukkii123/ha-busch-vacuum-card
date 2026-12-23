@@ -7,7 +7,7 @@ device and cleaning settings, shortcuts, history, remote control, map editing
 and map backups — built only on the integration's public entities, attributes
 and services and styled like the other Busch cards.
 
-Version 0.5.7 says *Updating the list* after a manual backup until the integration delivers the new list, instead of briefly showing the old date. Version 0.5.6 gives the first step of the remote control out of the dock up to 10 s (shown as *Running*) instead of stopping after 2 s. Version 0.5.5 fixes saving from the map editor after the robot has driven: map backups, zones, walls and room changes now address the saved map instead of the map frame of the last run. Version 0.5.4 only brings the shared UI block up to date again (0.5.3: contrast of symbols, focus rings and validation texts); nothing changes in use. Version 0.5.3 only brings the shared UI block of the card family up to date (0.5.0); nothing changes in use. Version 0.5.2 only brings the shared UI block of the card family up to date; nothing changes in use. Version 0.5.1 shows every room of a running whole-home task in the wide side panel instead of three and "+ N more". Version 0.5.0 makes the map and panel easier to read: room names and order rings step aside when the robot or a marker covers them and stay inside the map edge, equal warnings close together share one mark with a count, the driven path is fainter, inactive task tabs meet 4.5:1 contrast with the selected tab marked by shape, and the panel uses one spacing scale (16 px between groups, 8 px within). A double tap on "Apply to all rooms" now sends once. Version 0.4.0 polished the interface: the action bar never cuts a command ("Pause / Stop / Dock", at most two rows), phone confirmations are a bottom sheet with fixed buttons, the history list aligns, known Dreame options show German/English words without HA translations, a "Recent runs" preview fills the wide panel, and forced colors keep focus and selection visible. Version 0.3.0 added the rights option `admin_actions` (default `admins`, see [Rights](#rights)). The layout: from a card width of about 900 px (also in
+Version 0.6.0 adds [cleaning profiles](#cleaning-profiles): one tap sets mode, suction, wetness and route; the settings row no longer repeats the values. Version 0.5.7 says *Updating the list* after a manual backup until the integration delivers the new list, instead of briefly showing the old date. Version 0.5.6 gives the first step of the remote control out of the dock up to 10 s (shown as *Running*) instead of stopping after 2 s. Version 0.5.5 fixes saving from the map editor after the robot has driven: map backups, zones, walls and room changes now address the saved map instead of the map frame of the last run. Version 0.5.4 only brings the shared UI block up to date again (0.5.3: contrast of symbols, focus rings and validation texts); nothing changes in use. Version 0.5.3 only brings the shared UI block of the card family up to date (0.5.0); nothing changes in use. Version 0.5.2 only brings the shared UI block of the card family up to date; nothing changes in use. Version 0.5.1 shows every room of a running whole-home task in the wide side panel instead of three and "+ N more". Version 0.5.0 makes the map and panel easier to read: room names and order rings step aside when the robot or a marker covers them and stay inside the map edge, equal warnings close together share one mark with a count, the driven path is fainter, inactive task tabs meet 4.5:1 contrast with the selected tab marked by shape, and the panel uses one spacing scale (16 px between groups, 8 px within). A double tap on "Apply to all rooms" now sends once. Version 0.4.0 polished the interface: the action bar never cuts a command ("Pause / Stop / Dock", at most two rows), phone confirmations are a bottom sheet with fixed buttons, the history list aligns, known Dreame options show German/English words without HA translations, a "Recent runs" preview fills the wide panel, and forced colors keep focus and selection visible. Version 0.3.0 added the rights option `admin_actions` (default `admins`, see [Rights](#rights)). The layout: from a card width of about 900 px (also in
 a panel view) the map fills the left side and a 380 px control panel sits on
 the right; narrower cards show the head, the map and a sheet with the task
 controls below it. Nothing was removed. The card was checked live on one robot
@@ -72,8 +72,9 @@ On the card:
   Stop, Return — depending on the state. The station button sits next to them
   and turns orange or red with a written reason; a station warning or error
   also shows as a bar in the panel that opens the station view.
-- **Settings row:** cleaning mode · suction · wetness in one line; it opens the
-  cleaning settings.
+- **Cleaning profiles:** one tap sets mode, suction, wetness and route (see
+  below).
+- **Settings row:** opens the cleaning settings.
 - **Messages:** errors, warnings, info and low water; dismiss a message until
   it changes; clear a warning when the device allows it.
 - **Menu:** Locate, plus the views your device supports (history, cruising
@@ -235,6 +236,26 @@ error shows its reason and keeps your selection. After a task ends by
 itself the card goes back to *All*; after your own Stop it keeps the
 selection. Patrols along several points (`vacuum_follow_path`) are not part
 of the reference card and not offered.
+
+## Cleaning profiles
+
+A profile is a name, an icon and the values for CleanGenius, cleaning mode,
+suction, wetness, route and repeats. A tap writes them to the robot one after
+the other and waits for each to be confirmed; it never starts a cleaning. The
+profile that matches the reported values is marked (repeats are not reported
+and do not count). A refused value is named with the reason. While the robot
+cleans, or while *Customized Cleaning* gives every room its own values,
+profiles are locked and the card says why.
+
+The first time an admin opens the card with the robot reachable and idle, four
+profiles are created: *Standard* from the current values, *Mop only*, *Vacuum
+only* and *Spot cleaning*. All can be changed and deleted; deleted ones do not
+return.
+
+Profiles are stored in Home Assistant (frontend system data), one list per
+robot for all users and devices. Everybody can choose a profile; creating,
+editing, sorting and deleting needs an admin. Older Home Assistant versions
+without this storage show the card without profiles.
 
 ## Cleaning settings
 

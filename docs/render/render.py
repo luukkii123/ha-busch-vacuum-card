@@ -66,7 +66,7 @@ Usage:
         karte, layout, dialog, bewegung, kartenansicht, einstellungen, station,
         shortcuts, aufgaben, verlauf, fernsteuerung, reinigung, editor, sicherung,
         uebersetzung, zustaende, regeln, rechte, adressen, feindlich, netz, teilfehler,
-        befehle, leiste, oberflaeche, feinschliff, anzeige, kontrast, etiketten, rhythmus, abrufe
+        befehle, leiste, oberflaeche, feinschliff, anzeige, kontrast, etiketten, rhythmus, profile, abrufe
     An unknown area exits with 2 and the list. Checks that only mean something
     over all areas (every VIEW_IDS view pictured) are then listed under
     report.json "nichtGemessen", not counted as passed; report.json "bereiche"
@@ -2266,8 +2266,7 @@ def bereich_sicherung(k):
 # M21: English option/run words that must not stand in a German UI (raw values of tests/fixtures/voll.json).
 ENGLISCHE_WOERTER = ("Mopping after sweeping", "Sweeping", "Turbo", "Wetness level", "Moist", "Room cleaning", "Default mode")
 UEB_TEXT_JS = """() => { const t = (r) => (r ? r.innerText || r.textContent || '' : ''); const c = window.card(), d = window.dialog();
-    const s = c.shadowRoot.querySelector('.settings-summary');
-    return { summary: s ? s.textContent : null, card: t(c.shadowRoot.querySelector('ha-card')), dialog: d ? t(d.shadowRoot.querySelector('.sheet')) : '' }; }"""
+    return { card: t(c.shadowRoot.querySelector('ha-card')), dialog: d ? t(d.shadowRoot.querySelector('.sheet')) : '' }; }"""
 
 
 def bereich_uebersetzung(k):
@@ -2298,14 +2297,14 @@ def bereich_uebersetzung(k):
             shot(f"uebersetzung-{variant}-reinigung-390x844-{th}.png")
             page.evaluate("() => window.closeDialogs()")
             alles = panel["card"] + "\n" + verlauf["dialog"] + "\n" + reinigung["dialog"]
-            rows.append({"variant": variant, "theme": th, "summary": panel["summary"],
+            rows.append({"variant": variant, "theme": th, "modus": "Wischen nach dem Saugen" in reinigung["dialog"],
                          "englisch": [w for w in ENGLISCHE_WOERTER if w in alles],
                          "raumreinigung": "Raumreinigung" in verlauf["dialog"]})
     report["uebersetzung"] = rows
     report["uebersetzungOhne"] = [r for r in rows if r["variant"] == "ohne"]
     mit = [r for r in rows if r["variant"] == "mit"]
-    check("translation: with localize the summary row shows HA's words (panel 1280, light/dark)",
-          all(r["summary"] == "Wischen nach dem Saugen · Maximal · Feuchtigkeitsstufe 26" for r in mit), json.dumps(mit))
+    check("translation: with localize the cleaning settings show HA's words (390, light/dark)",
+          all(r["modus"] for r in mit), json.dumps(mit))
     check("translation: with localize no English option or run word in panel, history and cleaning settings",
           all(not r["englisch"] and r["raumreinigung"] for r in mit), json.dumps(mit))
 
@@ -3834,8 +3833,8 @@ def bereich_etiketten(k):
 
 # ── M16 · Panel-Rhythmus ───────────────────────────────────────────────────
 # The panel groups top to bottom: messages, station, task types (.task-head), context (room head, chips,
-# "+ N weitere", room tools, ...: everything of .task-area between the types and the settings row), the
-# settings row and the history preview. Box gaps (next top - previous bottom) of the visible ones.
+# "+ N weitere", room tools, ...: everything else of .task-area), the profiles (wide above the
+# settings row, narrow below the types), the settings row and the history preview. Box gaps (next top - previous bottom) of the visible ones.
 RHYTHMUS_ZWISCHEN, RHYTHMUS_INNEN, RHYTHMUS_TOLERANZ = 16, 8, 1
 RHYTHMUS_JS = """() => {
     const sr = window.card().shadowRoot, panel = sr.querySelector('.panel');
@@ -3850,13 +3849,15 @@ RHYTHMUS_JS = """() => {
     add('meldungen', own('.messages').flatMap((n) => Array.from(n.children)));
     add('station', own('.station-slot'));
     add('reiter', kids.filter((n) => n.classList.contains('task-head')));
-    add('kontext', kids.filter((n) => !n.classList.contains('task-head') && !n.classList.contains('settings-row')));
+    add('kontext', kids.filter((n) => !['task-head', 'settings-row', 'profiles'].some((c) => n.classList.contains(c))));
+    add('profil', kids.filter((n) => n.classList.contains('profiles')));
     add('einstellungen', kids.filter((n) => n.classList.contains('settings-row')));
     add('verlauf', own('.history-slot'));
     const r1 = (v) => Math.round(v * 10) / 10;
     const zwischen = [], innen = [];
+    groups.forEach((g) => g.items.sort((x, y) => x.b.t - y.b.t));
+    groups.sort((x, y) => x.items[0].b.t - y.items[0].b.t); // the profiles stand elsewhere when narrow
     groups.forEach((g, i) => {
-        g.items.sort((x, y) => x.b.t - y.b.t);
         for (let j = 1; j < g.items.length; j++) innen.push({ wo: g.name + ': ' + g.items[j - 1].what + ' > ' + g.items[j].what, px: r1(g.items[j].b.t - g.items[j - 1].b.b) });
         if (i) { const prev = groups[i - 1];
             zwischen.push({ wo: prev.name + ' > ' + g.name, px: r1(Math.min(...g.items.map((x) => x.b.t)) - Math.max(...prev.items.map((x) => x.b.b))) }); }
@@ -3869,6 +3870,7 @@ def bereich_rhythmus(k):
     """M16: senkrechte Abstände der Panelgruppen, 390/1280 x hell/dunkel x Gesamt/Raum, angedockt."""
     page, report, check, theme, build, ruhe, shot = k.page, k.report, k.check, k.theme, k.build, k.ruhe, k.shot
     rows = []
+    page.evaluate(PROFIL_SPEICHER_JS)
     for width in (390, 1280):
         for th in THEMES:
             page.set_viewport_size({"width": width + 16, "height": 900})
@@ -3880,6 +3882,7 @@ def bereich_rhythmus(k):
                     ruhe()
                 rows.append({"fall": f"panel-rhythmus-{task}-{width}-{th}", **page.evaluate(RHYTHMUS_JS)})
                 shot(f"panel-rhythmus-{task}-{width}-{th}.png")
+    hass_extra(k, None)
     report["rhythmus"] = rows
     passt = lambda soll, x: abs(x["px"] - soll) <= RHYTHMUS_TOLERANZ
     falsch = [{"fall": r["fall"], "zwischen": [x for x in r["zwischen"] if not passt(RHYTHMUS_ZWISCHEN, x)],
@@ -3891,6 +3894,64 @@ def bereich_rhythmus(k):
           f"{RHYTHMUS_INNEN} px inside a group, box gaps, tolerance <= {RHYTHMUS_TOLERANZ} px), 390/1280 x light/dark, "
           f"Gesamt and Raum, docked ({len(rows)} cases)",
           len(rows) == 8 and not falsch and not zu_wenig, json.dumps({"falsch": falsch[:4], "zuWenig": zu_wenig})[:1500])
+
+
+# ── Reinigungsprofile ──────────────────────────────────────────────────────
+# A hass with the shared frontend storage (one value, starts empty: the card stores its starters); hass_extra(k, None) resets.
+PROFIL_SPEICHER_JS = """() => { if (!window.__makeHassBasis) window.__makeHassBasis = window.makeHass;
+    const basis = window.__makeHassBasis; let wert = null; const abos = new Set();
+    const connection = {
+      subscribeMessage: async (cb) => { abos.add(cb); cb({ value: wert }); return () => abos.delete(cb); },
+      sendMessagePromise: async (m) => { if (m.type === 'frontend/get_system_data') return { value: wert };
+        wert = m.value; for (const cb of abos) cb({ value: wert }); return null; } };
+    window.__profile = { wert: () => wert, setze: (neu) => { wert = neu; for (const cb of abos) cb({ value: wert }); } };
+    window.makeHass = (...a) => Object.assign(basis(...a), { connection }); return true; }"""
+PROFIL_OEFFNEN_JS = """async (steps) => { window.closeDialogs(); const warte = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    for (const s of steps) { await warte();
+      if (s === 'fremd') { const w = structuredClone(window.__profile.wert()); w.profiles[0].rev++; w.profiles[0].name = 'Fremd'; window.__profile.setze(w); continue; }
+      const root = (window.dialog() || window.card()).shadowRoot;
+      if (s.startsWith('name:')) { const f = root.querySelector('[data-field=profile_name]'); if (!f) return 'missing name'; f.value = s.slice(5); f.dispatchEvent(new Event('input', { bubbles: true })); continue; }
+      const n = root.querySelector('[data-action="' + s + '"]'); if (!n) return 'missing ' + s; n.click(); }
+    await warte(); return window.dialog() ? window.dialog().shadowRoot.querySelector('h1').textContent : 'missing dialog'; }"""
+PROFIL_WEGE = (  # label, width, steps, view
+    ("verwalten", 1280, ["profile-manage"], "profiles"),
+    ("bearbeiten", 1280, ["profile-manage", "edit:standard"], "profile-edit"),
+    ("loeschen", 1280, ["profile-manage", "delete:mop"], "profile-delete"),
+    ("konflikt", 1280, ["profile-manage", "edit:standard", "name:Neu", "fremd", "save"], "profile-conflict"),
+    ("auswahl", 390, ["profile-row"], "profile-pick"),
+    ("sortieren", 390, ["profile-row", "sort"], "profile-pick"),
+    ("anlegen", 390, ["profile-row", "create"], "profile-edit"),
+    ("auswahl", 320, ["profile-row"], "profile-pick"),
+    ("bearbeiten", 320, ["profile-row", "edit:standard"], "profile-edit"),
+)
+
+
+def bereich_profile(k):
+    """Reinigungsprofile: Kacheln (breit), Zeile (schmal) und jede Ansicht, hell/dunkel."""
+    page, report, check, theme, build, ruhe, shot = k.page, k.report, k.check, k.theme, k.build, k.ruhe, k.shot
+    rows = []
+    for th in THEMES:
+        theme(th)
+        for label, w, steps, view in PROFIL_WEGE:
+            page.set_viewport_size({"width": w, "height": 800})
+            page.evaluate(PROFIL_SPEICHER_JS)
+            build("docked", panel=True)
+            ruhe()
+            karte = page.evaluate("""() => { const sr = window.card().shadowRoot; return { kacheln: sr.querySelectorAll('.profile').length, zeile: sr.querySelectorAll('.current-row').length }; }""")
+            title = page.evaluate(PROFIL_OEFFNEN_JS, steps)
+            if not str(title).startswith("missing"):
+                ruhe(wann_ansicht(view))
+            box = page.evaluate(DIALOG_BOX_JS)
+            shot(f"profile-{label}-{w}-{th}.png")
+            page.evaluate(DIALOGE_ZU)
+            rows.append({"label": label, "w": w, "theme": th, "title": title, "karte": karte, "box": box})
+    hass_extra(k, None)
+    report["profile"] = rows
+    bad = [r for r in rows if str(r["title"]).startswith("missing") or r["box"].get("missing") or not inside(r["box"]) or r["box"]["small"] or r["box"]["overflowX"] > 1]
+    check("profiles: manage, edit, delete, conflict, pick, sort and create inside the viewport, no sideways overflow, 44 px buttons (light/dark)",
+          not bad, json.dumps(bad[:4]))
+    check("profiles: four tiles when wide, one row when narrow",
+          all(r["karte"] == ({"kacheln": 4, "zeile": 0} if r["w"] == 1280 else {"kacheln": 0, "zeile": 1}) for r in rows), json.dumps([r["karte"] for r in rows]))
 
 
 BEREICHE = [
@@ -3926,6 +3987,7 @@ BEREICHE = [
     ("kontrast", bereich_kontrast),
     ("etiketten", bereich_etiketten),
     ("rhythmus", bereich_rhythmus),
+    ("profile", bereich_profile),
     # M19 counts the picture fetches of everything before it: keep it last.
     ("abrufe", bereich_abrufe),
 ]

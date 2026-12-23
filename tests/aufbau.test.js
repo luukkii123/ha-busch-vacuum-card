@@ -67,15 +67,13 @@ test('CORE-06 Segmentsteuerung: fünf Arten als Radiogruppe, Go-To heißt auf De
   assert.equal(aufgabe(k, 'goto').getAttribute('aria-label'), 'Ziel');
 });
 
-test('SET-01 Einstellungszeile fasst Modus · Saugstufe · Feuchte zusammen und öffnet die Reinigungseinstellungen', () => {
+// Reinigungsprofile (Z1): die Wertezeile „Modus · Saugstufe · Feuchte“ entfällt auf Nutzerwunsch.
+test('SET-01 Einstellungszeile: nur „Einstellungen“, ohne Wertezeile, öffnet die Reinigungseinstellungen', () => {
   const k = aufbau();
   const zeile = $(k, '[data-action="clean-settings"]');
   assert.ok(zeile.classList.contains('settings-row'));
-  const text = zeile.querySelector('.settings-summary').textContent;
-  assert.equal(text.split(' · ').length, 3, text);
-  assert.match(text, /Turbo/);
-  assert.match(text, /26/);
-  assert.match(zeile.getAttribute('aria-label'), /^Reinigungseinstellungen: /);
+  assert.equal(zeile.textContent, 'Einstellungen');
+  assert.equal(zeile.getAttribute('aria-label'), 'Reinigungseinstellungen');
   zeile.click();
   assert.equal(ansichtId(k.u), 'clean-settings');
 });

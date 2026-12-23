@@ -5,14 +5,19 @@
 // Die deutschen Rückfallwörter ohne localize folgen in E6 (M21 Wörter).
 const test = require('node:test');
 const assert = require('node:assert');
-const { neueUmgebung, hausAus, neueKarte, uebersetzungDe } = require('./attrappe.js');
+const { neueUmgebung, hausAus, neueKarte, neueVerbindung, mikro, uebersetzungDe } = require('./attrappe.js');
 const { dialogVon } = require('./hilfen.js');
 
 function karte(optionen = {}) {
-  const u = neueUmgebung(), haus = hausAus('voll', optionen);
+  const u = neueUmgebung(), haus = hausAus('voll', { verbindung: neueVerbindung(), ...optionen });
   return { u, haus, karte: neueKarte(u, haus) };
 }
-const zusammenfassung = (k) => k.karte.shadowRoot.querySelector('[data-action="clean-settings"]').querySelector('.settings-summary').textContent;
+// Die Wertezeile unter „Einstellungen“ ist entfallen (Reinigungsprofile Z1); die Wörter stehen jetzt in der Wertezeile des Profils „Standard“.
+const zusammenfassung = async (k) => {
+  await mikro(); await mikro();
+  k.karte.shadowRoot.querySelector('.current-row').click();
+  return dialogVon(k.u).shadowRoot.querySelector('.pick-values').textContent;
+};
 
 test('M21 Attrappe: localize nur mit Option, Vorgabe unverändert ohne', () => {
   const ohne = hausAus('voll').hass();
@@ -34,9 +39,9 @@ test('M21 Fixture: nur Schlüssel der Integration dreame_vacuum, jeder Text nich
   }
 });
 
-test('M21 SET-01 Einstellungszeile mit localize: Modus, Saugstufe und Feuchte in HAs Wörtern', () => {
+test('M21 SET-01 Wertezeile des Profils mit localize: Modus, Saugstufe, Feuchte und Route in HAs Wörtern', async () => {
   const k = karte({ uebersetzung: uebersetzungDe() });
-  assert.equal(zusammenfassung(k), 'Wischen nach dem Saugen · Maximal · Feuchtigkeitsstufe 26');
+  assert.equal(await zusammenfassung(k), 'Wischen nach dem Saugen · Saugstufe Maximal · Feucht · Route Gründlich');
 });
 
 test('M21 SET-02 Reinigungseinstellungen mit localize: Optionen der Auswahlfelder übersetzt', () => {
@@ -53,11 +58,11 @@ test('M21 SET-02 Reinigungseinstellungen mit localize: Optionen der Auswahlfelde
 // ── M21 Wörterteil (E6): eigene DE/EN-Tabelle für Dreame-Optionen und Lauftypen vor dem Rohwert ──
 const ENGLISCH = /\b(Sweeping|Mopping|Turbo mode|Quiet|Strong|Slightly dry|Moist|Wet|Intensive|Deep|Quick|Room cleaning|Zone cleaning|Spot cleaning|Default mode|Custom mode|Wetness level|Suction level|Cleaning mode|Mop pad humidity|Water volume|Cleaning route)\b/;
 
-test('M21 SET-01 leeres localize und de: Zusammenfassung ohne englische Optionswörter', () => {
+test('M21 SET-01 leeres localize und de: Wertezeile ohne englische Optionswörter', async () => {
   for (const optionen of [{ uebersetzung: {} }, {}]) {
     const k = karte(optionen);
-    const text = zusammenfassung(k);
-    assert.equal(text, 'Wischen nach dem Saugen · Turbo · Feuchtigkeitsstufe 26');
+    const text = await zusammenfassung(k);
+    assert.equal(text, 'Wischen nach dem Saugen · Saugstufe Turbo · Feucht · Route Gründlich');
     assert.doesNotMatch(text, ENGLISCH);
   }
 });
@@ -75,17 +80,17 @@ test('M21 SET-02 leeres localize und de: Auswahlfelder der Reinigungseinstellung
   for (const t of texte) assert.doesNotMatch(t, ENGLISCH, t);
 });
 
-test('M21 HA-Übersetzung schlägt die eigene Tabelle', () => {
+test('M21 HA-Übersetzung schlägt die eigene Tabelle', async () => {
   const k = karte({ uebersetzung: uebersetzungDe() });
-  assert.equal(zusammenfassung(k).split(' · ')[1], 'Maximal', 'HA sagt „Maximal“, die eigene Tabelle „Turbo“');
+  assert.equal((await zusammenfassung(k)).split(' · ')[1], 'Saugstufe Maximal', 'HA sagt „Maximal“, die eigene Tabelle „Turbo“');
 });
 
-test('M21 eigene Tabelle: Englisch zeigt die Wörter der Integration, Unbekanntes bleibt roh', () => {
+test('M21 eigene Tabelle: Englisch zeigt die Wörter der Integration, Unbekanntes bleibt roh', async () => {
   const { neueUmgebung: nu } = require('./attrappe.js');
-  const u = nu(), haus = hausAus('voll', { uebersetzung: {} });
+  const u = nu(), haus = hausAus('voll', { uebersetzung: {}, verbindung: neueVerbindung() });
   haus.sprache = 'en';
   const k = { u, haus, karte: neueKarte(u, haus) };
-  assert.equal(zusammenfassung(k), 'Mopping after sweeping · Turbo · Wetness level 26');
+  assert.equal(await zusammenfassung(k), 'Mopping after sweeping · Suction Turbo · Moist · Route Deep');
   const I = u.registry.get('busch-vacuum-card').__internals;
   assert.equal(typeof I.optionWord, 'function');
   const de = { language: 'de', locale: { language: 'de' }, localize: () => '' };
