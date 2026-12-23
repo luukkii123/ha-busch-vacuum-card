@@ -3349,7 +3349,7 @@ def bereich_oberflaeche(k):
     shot("uebersetzung-leer-reinigung-390x844-dark.png")
     page.evaluate(DIALOGE_ZU)
     alles = panel["card"] + "\n" + verlauf["dialog"] + "\n" + reinigung["dialog"]
-    out["m21"] = {"summary": panel["summary"], "englisch": [w for w in ENGLISCHE_WOERTER if w in alles]}
+    out["m21"] = {"englisch": [w for w in ENGLISCHE_WOERTER if w in alles]}
     report["oberflaeche"] = out
     check("M21 words: with an empty localize and German no English option or run word in panel 1280 dark, history and cleaning settings",
           not [w for w in M21_ENGLISCH if w in alles] and "Raumreinigung" in verlauf["dialog"], json.dumps(out["m21"]))
