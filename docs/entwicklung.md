@@ -914,6 +914,8 @@ python3 "$HACS/scripts/vacuum-inventar-pruefen.py" --lauf "$HACS/artifacts/e2e/<
 
 ## Geprüft
 
+**24.12.2026 · 0.6.1, Turbo mit Max. Saugleistung (Tag `v0.6.1`)** — Ein Profil mit Turbo schaltet `max_suction_power` nach der Saugstufe ein, jede andere Stufe vorher aus; nur in Modi, in denen der Roboter den Schalter annimmt. Neue Node-Tests in `tests/profile.test.js`. Abschlusslauf `karten-20261224-210048-bedc56` 14/14 grün (Node 931, 655 Bilder). Kein Live-Schaltversuch.
+
 **23.12.2026 · 0.6.0, Reinigungsprofile (Tag `v0.6.0`)** — Profile anlegen, bearbeiten, sortieren, löschen und einstellen; Einstellungszeile ohne Werte. 53 neue Node-Tests (`tests/profile.test.js`), neuer render.py-Bereich `profile` (9 Wege × hell/dunkel). Erster Lauf rot: `bereich_oberflaeche` las noch die entfallene Wertezeile, korrigiert. Abschlusslauf `karten-20261223-115407-bf2fb4` 14/14 grün (Node 922, 655 Bilder), Beleg gleich. Kein Live-Schaltversuch: Einstellen am echten Roboter nicht belegt.
 
 **15.12.2026 · 0.5.7, Sicherungsliste nach dem Sichern (#1001, Tag `v0.5.7`)** — Nach „Jetzt sichern“ zeigt die Liste bis zur neuen Liste der Integration (höchstens 60 s) „Liste wird aktualisiert …“ (busy, `aria-busy`) statt kommentarlos das alte Datum. Node-Test (Hinweis bis zur neuen Liste, weg nach 60 s), render.py `sicherung-aktualisiert` hell/dunkel. Workflows: release.yml = hacs-Vorlage, Pins checkout 7.0.1, setup-node 7.1.0, action-gh-release 3.0.4. Abschlusslauf `karten-20261215-135210-0fd8d8` 14/14 grün (Node 867, 637 Bilder), Beleg gleich. Kein Live-Schaltversuch.
