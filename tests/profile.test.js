@@ -262,7 +262,7 @@ test('Profile Z4: CleanGenius zählt nur mit seiner Stufe, Durchgänge zählen n
 });
 
 test('Profile Z4: gleiche Werte in zwei Profilen → das erste, nach Tipp das getippte', async () => {
-  const t = await karte({ wert: stand(STANDARD, Object.assign({}, STANDARD, { id: 'z', name: 'Zwilling' })) });
+  const t = await karte({ wert: stand(STANDARD, Object.assign({}, STANDARD, { id: 'z', name: 'Zwilling' })), attribute: { max_suction_power: true } });
   assert.deepEqual(t.aktiv(), ['a']);
   t.kachel('z').click();
   assert.deepEqual(t.aktiv(), ['z']);
@@ -322,7 +322,7 @@ test('Profile Z3: Route wartet, bis die Routenliste sie enthält; bleibt sie aus
   assert.deepEqual(t.rufe(), ['cleaning_mode=Mopping after sweeping'], 'Route noch nicht gesendet');
   t.melde({ cleaning_route_list: ['Quick', 'Standard', 'Intensive', 'Deep'] });
   await ruhe();
-  assert.deepEqual(t.rufe().slice(1), ['cleaning_route=Deep', 'suction_level=Turbo']);
+  assert.deepEqual(t.rufe().slice(1), ['cleaning_route=Deep', 'suction_level=Turbo', 'max_suction_power=1']);
 
   const nie = await karte({ attribute: { cleaning_mode: 'Sweeping', cleaning_route: 'Standard', cleaning_route_list: ['Quick', 'Standard'], suction_level: 'Quiet' } });
   nie.haus.antwort = async (_d, _s, data) => { nie.melde({ [data.key]: data.value }); };
@@ -330,7 +330,7 @@ test('Profile Z3: Route wartet, bis die Routenliste sie enthält; bleibt sie aus
   await ruhe();
   nie.u.uhr.vor(6000);
   await ruhe();
-  assert.deepEqual(nie.rufe(), ['cleaning_mode=Mopping after sweeping', 'suction_level=Turbo'], 'Rest gesetzt, Route nie gesendet');
+  assert.deepEqual(nie.rufe(), ['cleaning_mode=Mopping after sweeping', 'suction_level=Turbo', 'max_suction_power=1'], 'Rest gesetzt, Route nie gesendet');
   assert.match(nie.$('.profile-error').textContent, /Route „Gründlich“ abgelehnt/);
 });
 
@@ -425,6 +425,157 @@ test('Profile: Karte während der Abfolge ausgehängt → es folgt kein weiterer
   await ruhe();
   assert.equal(t.rufe().length, 1);
   assert.equal(t.kachel('a').disabled, false);
+});
+
+// ── Max. Saugleistung bei Turbo ────────────────────────────────────────────
+
+const TURBO = Object.assign({}, SAUGEN, { id: 't', name: 'Turbo saugen', suction_level: 'Turbo' });
+const SAUGT = { cleaning_mode: 'Sweeping', cleaning_route: 'Standard' };
+/** Wie die Integration: jedes Setzen der Saugstufe schaltet max_suction_power aus. */
+function roboterMitMax(t, lehnt = {}) {
+  t.haus.antwort = async (_d, _s, data) => {
+    if (lehnt[data.key]) throw new Error(lehnt[data.key]);
+    t.melde(data.key === 'suction_level' ? { suction_level: data.value, max_suction_power: false } : { [data.key]: data.value });
+  };
+}
+const kannOhne = (t, ...weg) => t.haus.states['vacuum.robo'].attributes.capabilities.filter((c) => !weg.includes(c));
+
+test('Profile Z9.Ka: Turbo schaltet Max. Saugleistung nach der Stufe ein, eine laufende vorher aus; Richtiges bleibt unberührt', async () => {
+  for (const [attribute, soll] of [
+    [{ suction_level: 'Quiet', max_suction_power: false }, ['suction_level=Turbo', 'max_suction_power=1']],
+    [{ suction_level: 'Quiet', max_suction_power: true }, ['max_suction_power=0', 'suction_level=Turbo', 'max_suction_power=1']],
+    [{ suction_level: 'Turbo', max_suction_power: false }, ['max_suction_power=1']],
+    [{ suction_level: 'Turbo', max_suction_power: true }, []],
+  ]) {
+    const t = await karte({ wert: stand(TURBO), attribute: { ...SAUGT, ...attribute } });
+    roboterMitMax(t);
+    t.kachel('t').click();
+    await ruhe();
+    assert.deepEqual(t.rufe(), soll);
+    assert.deepEqual(t.aktiv(), ['t']);
+    assert.equal(t.$('.profile-error'), null);
+  }
+});
+
+test('Profile Z9.Kb: andere Stufe endet mit Max. Saugleistung aus, vor der Stufe geschaltet', async () => {
+  for (const [stufe, soll] of [['Turbo', ['max_suction_power=0', 'suction_level=Quiet']], ['Quiet', ['max_suction_power=0']]]) {
+    const t = await karte({ attribute: { ...SAUGT, suction_level: stufe, max_suction_power: true } });
+    roboterMitMax(t);
+    assert.deepEqual(t.aktiv(), [], 'mit Max. Saugleistung gilt die leise Stufe nicht');
+    t.kachel('b').click();
+    await ruhe();
+    assert.deepEqual(t.rufe(), soll);
+    assert.deepEqual(t.aktiv(), ['b']);
+    assert.equal(t.haus.states['vacuum.robo'].attributes.max_suction_power, stufe === 'Turbo' ? false : 0);
+  }
+});
+
+test('Profile Z9.Kc: ohne Schalter, beim Wischen, mit CleanGenius und in Modi ohne Max. Saugleistung kein Aufruf', async () => {
+  const kein = (t) => assert.equal(t.rufe().some((r) => r.startsWith('max_suction_power')), false, t.rufe().join());
+  const ohne = await karte({ wert: stand(TURBO), attribute: { ...SAUGT, suction_level: 'Quiet', max_suction_power: undefined } });
+  delete ohne.haus.states['switch.robo_max_suction_power'];
+  roboter(ohne);
+  ohne.kachel('t').click();
+  await ruhe();
+  assert.deepEqual(ohne.rufe(), ['suction_level=Turbo']);
+  assert.deepEqual(ohne.aktiv(), ['t']);
+
+  const t = await karte({ wert: stand(WISCHEN, GENIUS), attribute: { max_suction_power: true } });
+  roboterMitMax(t);
+  for (const id of ['c', 'd']) {
+    t.kachel(id).click();
+    await ruhe();
+    assert.deepEqual(t.aktiv(), [id]);
+  }
+  kein(t);
+
+  // types.py#L2036: beim gleichzeitigen Wischen nie, beim Wischen danach nur mit der erweiterten Fähigkeit.
+  for (const [modus, weg] of [['Sweeping and mopping', []], ['Mopping after sweeping', ['max_suction_power_extended']]]) {
+    const m = await karte({ wert: stand(Object.assign({}, STANDARD, { cleaning_mode: modus })), attribute: { suction_level: 'Quiet' } });
+    roboterMitMax(m);
+    m.melde({ capabilities: kannOhne(m, ...weg) });
+    m.kachel('a').click();
+    await ruhe();
+    assert.ok(m.rufe().includes('suction_level=Turbo'), modus);
+    kein(m);
+    assert.deepEqual(m.aktiv(), ['a'], modus);
+  }
+});
+
+test('Profile Z9.Kc: gespeichert wird kein neues Feld', async () => {
+  const t = await karte({ attribute: { ...SAUGT, max_suction_power: true } });
+  t.aktion('profile-manage').click();
+  t.d('create-current').click();
+  t.name('Kopie');
+  t.d('save').click();
+  await ruhe();
+  assert.equal(t.v.wert.profiles.at(-1).suction_level, 'Turbo');
+  assert.equal(t.v.wert.profiles.some((p) => 'max_suction_power' in p), false);
+});
+
+test('Profile Z9.Ka: Turbo ohne Max. Saugleistung bleibt als aktiv erkannt; ein Tipp darauf schaltet sie auch schmal ein', async () => {
+  const t = await karte({ breite: 390, wert: stand(TURBO), attribute: { ...SAUGT, max_suction_power: false } });
+  roboterMitMax(t);
+  assert.equal(t.$('.current-name').textContent, 'Turbo saugen');
+  t.$('.current-row').click();
+  t.d('pick:t').click();
+  await t.zurueck();
+  await ruhe();
+  assert.deepEqual(t.rufe(), ['max_suction_power=1']);
+});
+
+test('Profile Z9.Ka: Fortschritt zählt den Schalter mit und nennt ihn', async () => {
+  const t = await karte({ wert: stand(TURBO), attribute: { ...SAUGT, suction_level: 'Quiet', max_suction_power: true } });
+  t.haus.antwort = async () => {};
+  const schritt = () => t.$('#profile-status').textContent;
+  t.kachel('t').click();
+  await ruhe();
+  assert.match(schritt(), /Max\. Saugleistung \(1 von 3\)/);
+  t.melde({ max_suction_power: false });
+  await ruhe();
+  assert.match(schritt(), /Saugstufe \(2 von 3\)/);
+  t.melde({ suction_level: 'Turbo' });
+  await ruhe();
+  assert.match(schritt(), /Max\. Saugleistung \(3 von 3\)/);
+});
+
+test('Profile Z9.Ka: abgelehnter Schalter steht mit Grund da, Erneut versuchen sendet nur ihn', async () => {
+  const t = await karte({ wert: stand(TURBO), attribute: { ...SAUGT, suction_level: 'Quiet' } }), lehnt = { max_suction_power: 'derzeit nicht verfügbar' };
+  roboterMitMax(t, lehnt);
+  t.kachel('t').click();
+  await ruhe();
+  assert.match(t.$('.profile-error').textContent, /Max\. Saugleistung „An“ abgelehnt: derzeit nicht verfügbar\. Saugstufe ist gesetzt\./);
+  delete lehnt.max_suction_power;
+  t.haus.rufe.length = 0;
+  t.aktion('profile-retry').click();
+  await ruhe();
+  assert.deepEqual(t.rufe(), ['max_suction_power=1']);
+  assert.equal(t.$('.profile-error'), null);
+});
+
+test('Profile Z9.Ka: abgelehnte Turbo-Stufe → Max. Saugleistung bleibt aus und gilt nicht als gesetzt', async () => {
+  const t = await karte({ wert: stand(TURBO), attribute: { ...SAUGT, suction_level: 'Quiet', max_suction_power: true } });
+  roboterMitMax(t, { suction_level: 'derzeit nicht verfügbar' });
+  t.kachel('t').click();
+  await ruhe();
+  assert.deepEqual(t.rufe(), ['max_suction_power=0', 'suction_level=Turbo']);
+  assert.match(t.$('.profile-error').textContent, /Saugstufe „Turbo“ abgelehnt/);
+  assert.doesNotMatch(t.$('.profile-error').textContent, /Max/);
+});
+
+test('Profile Z9.Kd: der Editor nennt bei Turbo den Schalter, nur wo er mit angeht (Deutsch und Englisch)', async () => {
+  for (const [sprache, satz] of [['de', 'Schaltet „Max. Saugleistung“ mit ein.'], ['en', 'Also turns on “Max suction power”.']]) {
+    const t = await karte({ wert: stand(TURBO), sprache });
+    t.aktion('profile-manage').click();
+    t.d('edit:t').click();
+    const hinweis = () => t.dialog().shadowRoot.querySelector('[data-setting="room-suction_level"]').textContent.includes(satz);
+    assert.equal(hinweis(), true, sprache);
+    t.waehle('suction_level', 'Strong');
+    assert.equal(hinweis(), false);
+    t.waehle('suction_level', 'Turbo');
+    t.waehle('cleaning_mode', 'Sweeping and mopping');
+    assert.equal(hinweis(), false, 'dort nimmt der Roboter den Schalter nicht an');
+  }
 });
 
 // ── Sperren ────────────────────────────────────────────────────────────────
@@ -598,7 +749,7 @@ test('Profile schmal: Tipp auf ein Profil schließt das Blatt und stellt ein; Fo
 });
 
 test('Profile schmal: Tipp auf das aktive Profil schließt nur', async () => {
-  const t = await karte({ breite: 390 });
+  const t = await karte({ breite: 390, attribute: { max_suction_power: true } });
   t.$('.current-row').click();
   assert.equal(t.d('pick:a').getAttribute('aria-pressed'), 'true');
   t.d('pick:a').click();

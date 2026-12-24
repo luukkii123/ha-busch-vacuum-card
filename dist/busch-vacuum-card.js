@@ -326,20 +326,20 @@ const BuschUI = (() => {
  *   Settings views ......................... 5783
  *   Cleaning settings ...................... 6785
  *   Cleaning profiles ...................... 7540
- *   Station ................................ 8665
- *   Shortcuts .............................. 8918
- *   History ................................ 9184
- *   Styles ................................. 10046
- *   class BuschVacuumDialog ................ 13127
- *   class BuschVacuumCard .................. 13493
- *   Card editor ............................ 15597
- *   Map editor ............................. 15733
- *   class MapEditSession ................... 16339
- *   class MapEditor ........................ 17387
- *   Remote control ......................... 19336
- *   Map backup ............................. 19907
- *   class ImageZoom ........................ 20211
- *   Registration ........................... 21019
+ *   Station ................................ 8698
+ *   Shortcuts .............................. 8951
+ *   History ................................ 9217
+ *   Styles ................................. 10079
+ *   class BuschVacuumDialog ................ 13160
+ *   class BuschVacuumCard .................. 13526
+ *   Card editor ............................ 15630
+ *   Map editor ............................. 15766
+ *   class MapEditSession ................... 16372
+ *   class MapEditor ........................ 17420
+ *   Remote control ......................... 19369
+ *   Map backup ............................. 19940
+ *   class ImageZoom ........................ 20244
+ *   Registration ........................... 21052
  */
 
 /*
@@ -354,7 +354,7 @@ const BuschUI = (() => {
  * repositories ship a single file, no sub folders).
  */
 
-const CARD_VERSION = '0.6.0';
+const CARD_VERSION = '0.6.1';
 /** #1011: default entity of getStubConfig per entity registry, see there. */
 const STUB_PICKS = new WeakMap();
 
@@ -7592,6 +7592,7 @@ const PROFILE_TEXTS = {
         profilFeld_mop_pad_humidity: 'Wischfeuchte',
         profilFeld_water_volume: 'Wassermenge',
         profilFeld_repeats: 'Durchgänge',
+        set_max_suction_power: 'Max. Saugleistung',
         profilDurchgaenge: '{n} Durchgänge',
         profilStart_standard: 'Standard',
         profilStart_mop: 'Nur wischen',
@@ -7608,6 +7609,7 @@ const PROFILE_TEXTS = {
         profilHinweisGenius: 'Der Roboter wählt Modus, Saugstufe, Feuchte und Route selbst.',
         profilHinweisOhneWischen: 'Ohne Wischen entfällt die Feuchte.',
         profilHinweisOhneSaugen: 'Ohne Saugen entfällt die Saugstufe.',
+        profilHinweisTurbo: 'Schaltet „{name}“ mit ein.',
         profilHinweisRoute: 'Intensiv und Gründlich gibt es in diesem Modus nicht.',
         profilHinweisDurchgaenge: 'Gilt für Raum, Zone und Spot.',
         profilLoeschenFrage: 'Profil „{name}“ löschen? Es verschwindet auf allen Geräten.',
@@ -7680,6 +7682,7 @@ const PROFILE_TEXTS = {
         profilFeld_mop_pad_humidity: 'Mop moisture',
         profilFeld_water_volume: 'Water volume',
         profilFeld_repeats: 'Passes',
+        set_max_suction_power: 'Max suction power',
         profilDurchgaenge: '{n} passes',
         profilStart_standard: 'Standard',
         profilStart_mop: 'Mop only',
@@ -7696,6 +7699,7 @@ const PROFILE_TEXTS = {
         profilHinweisGenius: 'The robot chooses mode, suction, moisture and route itself.',
         profilHinweisOhneWischen: 'Without mopping there is no moisture.',
         profilHinweisOhneSaugen: 'Without vacuuming there is no suction.',
+        profilHinweisTurbo: 'Also turns on “{name}”.',
         profilHinweisRoute: 'Intensive and Deep are not available in this mode.',
         profilHinweisDurchgaenge: 'Applies to room, zone and spot.',
         profilLoeschenFrage: 'Delete profile “{name}”? It disappears on all devices.',
@@ -7767,10 +7771,28 @@ function profileFields(profile) {
 /** Only what has an effect is stored. */
 const trimProfile = (values) => Object.assign(Object.fromEntries(profileFields(values).map((key) => [key, values[key]])), { repeats: values.repeats });
 
-/** What applying has to reach, in order. A profile without the field still needs CleanGenius off. */
-function profileWants(profile) {
+const isTurbo = (profile) => enumName(profile.suction_level) === 'turbo';
+
+/** Whether the robot takes `max_suction_power` in the profile's mode; in the others it refuses it (types.py#L2036). */
+function takesMaxSuction(model, profile) {
+    const mode = enumName(profile.cleaning_mode);
+    return settingValue(model, 'max_suction_power').value !== undefined
+        && (mode === 'sweeping' || (mode === 'mopping_after_sweeping' && model.can('max_suction_power_extended')));
+}
+
+/**
+ * What applying has to reach, in order. A profile without the field still needs CleanGenius off.
+ * `max_suction_power` follows from the suction level and is not stored: it locks the level and every
+ * new level turns it off (device.py#L2270), so it is off until the level stands and on after that for Turbo.
+ */
+function profileWants(model, profile) {
     const fields = profileFields(profile);
-    return (fields.includes('cleangenius') ? fields : ['cleangenius', ...fields]).map((key) => [key, profile[key] === undefined ? 'Off' : profile[key]]);
+    const wants = (fields.includes('cleangenius') ? fields : ['cleangenius', ...fields]).map((key) => [key, profile[key] === undefined ? 'Off' : profile[key]]);
+    const level = wants.findIndex(([key]) => key === 'suction_level');
+    if (level >= 0 && takesMaxSuction(model, profile)) {
+        wants.splice(level, 0, ['max_suction_power', isTurbo(profile) && profileValueSet(model, ...wants[level])]);
+    }
+    return wants;
 }
 
 function profileValueSet(model, key, want) {
@@ -7779,9 +7801,15 @@ function profileValueSet(model, key, want) {
     return now !== undefined && sameSetting(SETTINGS[key].control, now, want);
 }
 
-/** The profile the reported values match (repeats are not reported and do not count); on a tie the one tapped last. */
+/** What of the profile the robot does not report yet. */
+const profileOpen = (model, profile) => profileWants(model, profile).filter(([key, want]) => !profileValueSet(model, key, want));
+
+/**
+ * The profile the reported values match (repeats are not reported and do not count); on a tie the one tapped last.
+ * Turbo without `max_suction_power` still matches, its own values are all set; a level it overrides does not.
+ */
 function activeProfile(model, profiles, last) {
-    const hits = profiles.filter((profile) => profileWants(profile).every(([key, want]) => profileValueSet(model, key, want)));
+    const hits = profiles.filter((profile) => profileOpen(model, profile).every(([key, want]) => key === 'max_suction_power' && want));
     return hits.find((profile) => profile.id === last) || hits[0] || null;
 }
 
@@ -7990,7 +8018,7 @@ class ProfileDesk {
         if (store.status === 'absent' || !store.key || (settingValue(model, 'cleaning_mode').source === null && !robotOffline(model))) return null;
         const lock = profileLock(model, this.active);
         const active = run || lock === 'rooms' ? null : activeProfile(model, store.profiles, this.last);
-        if (this.error && active && active.id === this.error.id) this.error = null; // confirmed late after all
+        if (this.error && active && active.id === this.error.id && !profileOpen(model, active).length) this.error = null; // confirmed late after all
         const rooms = lock === 'rooms' ? settingState(card, model, 'customized_cleaning') : null;
         return {
             status: store.status === 'ready' && store.missing && !store.starters ? 'waiting' : store.status,
@@ -8038,20 +8066,22 @@ class ProfileDesk {
     /** One value at a time: the integration keeps mode, moisture and wash interval in one group value. */
     next() {
         const run = this.run, { card } = this, model = card.model();
-        const open = profileWants(run.profile).filter(([key, want]) => !run.tried.includes(key) && !profileValueSet(model, key, want));
+        const open = profileOpen(model, run.profile).filter(([key, want]) => !run.tried.some(([k, w]) => k === key && w === want));
         if (!open.length) return this.finish();
         const [key, want] = open[0];
         const fresh = run.key !== key;
         run.key = key;
-        run.of = run.tried.length + open.length;
+        // Turbo's switch opens only once the level stands; the count names it from the start.
+        const boost = isTurbo(run.profile) && open.some(([k]) => k === 'suction_level') && takesMaxSuction(model, run.profile);
+        run.of = run.tried.length + open.length + (boost ? 1 : 0);
         const settled = (failure) => {
             if (this.run !== run) return;
             clearTimeout(run.timer);
             run.timer = null;
-            run.tried.push(key);
+            run.tried.push([key, want]);
             run.key = '';
-            if (!failure) run.done.push(key);
-            else run.failed.push(Object.assign({ key, want }, failure));
+            if (failure) run.failed.push(Object.assign({ key, want }, failure));
+            else if (key !== 'max_suction_power' || want === isTurbo(run.profile)) run.done.push(key); // off before Turbo is no result
             if (failure && (key === 'cleangenius' || key === 'cleaning_mode')) this.finish('mode');
             else this.later();
         };
@@ -8074,12 +8104,12 @@ class ProfileDesk {
         if (!stop) {
             card.repeats = Math.min(3, Math.max(1, Math.round(Number(run.profile.repeats)) || 1));
             // A later value may have changed an earlier one again.
-            for (const [key, want] of profileWants(run.profile)) {
-                if (!run.failed.some((f) => f.key === key) && !profileValueSet(model, key, want)) run.failed.push({ key, want, silent: true });
+            for (const [key, want] of profileOpen(model, run.profile)) {
+                if (!run.failed.some((f) => f.key === key)) run.failed.push({ key, want, silent: true });
             }
         }
         if (stop || run.failed.length) {
-            const word = (key) => translate(hass, 'profilFeld_' + key);
+            const word = (key) => profileFieldLabel(hass, key);
             const lines = run.failed.map((f) => translate(hass, f.silent ? 'profilUnbestaetigt' : 'profilAbgelehnt',
                 { feld: word(f.key), wert: profileWord(hass, model, f.key, f.want), grund: String(f.reason).replace(/\.\s*$/, '') }));
             if (stop === 'active' || stop === 'rooms') lines.push(translate(hass, stop === 'active' ? 'profilAbbruchActive' : 'profilAbbruchRooms'));
@@ -8091,6 +8121,9 @@ class ProfileDesk {
         card.update();
     }
 }
+
+/** A field's name in progress and errors; the switch that goes with Turbo is named as in the settings. */
+const profileFieldLabel = (hass, key) => (key === 'max_suction_power' ? settingLabel(hass, key) : translate(hass, 'profilFeld_' + key));
 
 /** A profile value in words; the wetness number by its step. */
 const profileWord = (hass, model, key, value) => (key === 'wetness_level' ? optionLabel(hass, 'mop_pad_humidity', wetnessWord(model, value)) : optionLabel(hass, key, value));
@@ -8178,7 +8211,7 @@ function profileNotes(card, view, wide = false) {
     return nodes;
 }
 
-const stepText = (hass, run, key) => translate(hass, key, { feld: translate(hass, 'profilFeld_' + (run.key || 'cleaning_mode')), n: Math.min(run.at, run.of), m: run.of });
+const stepText = (hass, run, key) => translate(hass, key, { feld: profileFieldLabel(hass, run.key || 'cleaning_mode'), n: Math.min(run.at, run.of), m: run.of });
 const lockText = (hass, view) => translate(hass, view.lock === 'active' ? 'profilSperreAktiv' : view.offline ? 'stufeOffline' : 'profilRoboterWeg');
 
 /** The line that says why nothing is chosen or can be chosen; id `profile-status` for the locked buttons. */
@@ -8425,7 +8458,7 @@ function profilePickView(card) {
                 if (!sorting) {
                     main = BuschUI.action({ label: profile.name, disabled: !!view.run || !!view.lock, onClick: () => {
                         dialog.close();
-                        if (!on) card.profiles.apply(profile.id);
+                        card.profiles.apply(profile.id); // as a tile does: sends only what differs
                     } });
                     main.setAttribute('data-action', 'pick:' + profile.id);
                     main.setAttribute('aria-pressed', String(on));
@@ -8602,7 +8635,7 @@ function profileEditView(card, profile, { current = false, defaults = false } = 
             if (has('cleangenius')) choice('cleangenius', genius ? translate(hass, 'profilHinweisGenius') : '');
             if (!genius) {
                 choice('cleaning_mode', mops(mode) ? (vacuums(mode) ? '' : translate(hass, 'profilHinweisOhneSaugen')) : translate(hass, 'profilHinweisOhneWischen'));
-                if (vacuums(mode) && has('suction_level')) choice('suction_level');
+                if (vacuums(mode) && has('suction_level')) choice('suction_level', isTurbo(draft) && takesMaxSuction(model, draft) ? translate(hass, 'profilHinweisTurbo', { name: settingLabel(hass, 'max_suction_power') }) : '');
                 const water = WATER_KEYS.find((k) => draft[k] !== undefined);
                 if (mops(mode) && water && has(water)) choice(water);
                 if (has('cleaning_route')) choice('cleaning_route', mopRoutes(model, mode) ? '' : translate(hass, 'profilHinweisRoute'));
